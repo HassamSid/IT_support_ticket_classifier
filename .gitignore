@@ -1,0 +1,19 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+dataset/
+
+# Model checkpoints
+models/
+
+# Virtual environments
+.venv
+
+# Gradio runtime artifacts
+.gradio/
+flagged/
+gradio_cached_examples/
