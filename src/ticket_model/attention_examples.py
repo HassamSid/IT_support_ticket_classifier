@@ -20,8 +20,8 @@ import numpy as np
 import pandas as pd
 import torch
 
-from evaluate import load_model, predict_proba
-from train import (
+from ticket_model.evaluate import load_model, predict_proba
+from ticket_model.train import (
     DEFAULT_CSV,
     DEFAULT_SAVE_PATH,
     PROJECT_ROOT,

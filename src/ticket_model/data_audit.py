@@ -30,7 +30,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score
 
-from train import PROJECT_ROOT, build_text, split_data
+from ticket_model.train import PROJECT_ROOT, build_text, split_data
 
 DEFAULT_AUDIT_CSV = PROJECT_ROOT / "dataset" / "customer_support_tickets.csv"
 DEFAULT_REPORT_PATH = PROJECT_ROOT / "reports" / "data_audit.md"

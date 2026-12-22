@@ -32,7 +32,7 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import accuracy_score, f1_score
 
-from evaluate import (
+from ticket_model.evaluate import (
     BUCKETS,
     ZENODO_TO_BUCKET,
     coarse_bucket_probs,
@@ -40,7 +40,7 @@ from evaluate import (
     load_model,
     predict_proba,
 )
-from train import DEFAULT_CSV, DEFAULT_SAVE_PATH, PROJECT_ROOT, build_text, resolve_device, split_data
+from ticket_model.train import DEFAULT_CSV, DEFAULT_SAVE_PATH, PROJECT_ROOT, build_text, resolve_device, split_data
 
 DEFAULT_DATA_DIR = PROJECT_ROOT / "dataset"
 DEFAULT_REPORT_PATH = PROJECT_ROOT / "reports" / "abstention.md"

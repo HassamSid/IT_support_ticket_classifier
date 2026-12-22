@@ -37,7 +37,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score
 from sklearn.svm import LinearSVC
 
-from train import (
+from ticket_model.train import (
     DEFAULT_CSV,
     DEFAULT_SAVE_PATH,
     PROJECT_ROOT,

@@ -26,8 +26,8 @@ import gradio as gr
 import numpy as np
 import torch
 
-from evaluate import load_model
-from train import DEFAULT_SAVE_PATH, PROJECT_ROOT, encode, resolve_device, tokenize
+from ticket_model.evaluate import load_model
+from ticket_model.train import DEFAULT_SAVE_PATH, PROJECT_ROOT, encode, resolve_device, tokenize
 
 DEFAULT_CHECKPOINT = DEFAULT_SAVE_PATH
 DEFAULT_THRESHOLD = 0.70

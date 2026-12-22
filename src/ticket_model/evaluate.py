@@ -31,7 +31,7 @@ import torch.nn as nn
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
 
-from train import PROJECT_ROOT, TicketAttentionClassifier, encode, resolve_device, tokenize
+from ticket_model.train import PROJECT_ROOT, TicketAttentionClassifier, encode, resolve_device, tokenize
 
 DEFAULT_CHECKPOINT = PROJECT_ROOT / "models" / "kaggle_topic_attention.pt"
 DEFAULT_DATA_DIR = PROJECT_ROOT / "dataset"
