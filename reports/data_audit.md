@@ -26,7 +26,7 @@
 - Test accuracy: **19.2%** (chance 20.0%, majority 20.7%)
 - Test macro F1: **0.191**
 
-## Attention classifier (`train.py`, same split)
+## Attention classifier (`scripts/train.py`, same split)
 
 - Best epoch: 5
 - Validation accuracy: **20.5%** (macro F1 0.202)
@@ -47,6 +47,6 @@
 ## Reproduction
 
 ```powershell
-.venv\Scripts\python.exe data_audit.py
+.venv\Scripts\python.exe scripts\data_audit.py
 ```
 

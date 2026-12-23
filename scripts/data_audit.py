@@ -12,8 +12,8 @@ Outputs:
     reports/data_audit.md
 
 Examples:
-    python data_audit.py
-    python data_audit.py --skip-attention
+    python scripts/data_audit.py
+    python scripts/data_audit.py --skip-attention
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score
 
-from ticket_model.train import PROJECT_ROOT, build_text, split_data
+from train import PROJECT_ROOT, SCRIPTS_DIR, build_text, split_data
 
 DEFAULT_AUDIT_CSV = PROJECT_ROOT / "dataset" / "customer_support_tickets.csv"
 DEFAULT_REPORT_PATH = PROJECT_ROOT / "reports" / "data_audit.md"
@@ -104,7 +104,7 @@ def main() -> None:
         ATTENTION_CHECKPOINT.parent.mkdir(parents=True, exist_ok=True)
         cmd = [
             sys.executable,
-            str(PROJECT_ROOT / "train.py"),
+            str(SCRIPTS_DIR / "train.py"),
             "--csv",
             str(args.csv),
             "--target",
@@ -217,7 +217,7 @@ def main() -> None:
     lines.append("## Reproduction")
     lines.append("")
     lines.append("```powershell")
-    lines.append(".venv\\Scripts\\python.exe data_audit.py")
+    lines.append(".venv\\Scripts\\python.exe scripts\\data_audit.py")
     lines.append("```")
     lines.append("")
 

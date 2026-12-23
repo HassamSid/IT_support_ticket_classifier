@@ -8,7 +8,7 @@ Output:
     reports/attention_examples.md
 
 Example:
-    python attention_examples.py
+    python scripts/attention_examples.py
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ import numpy as np
 import pandas as pd
 import torch
 
-from ticket_model.evaluate import load_model, predict_proba
-from ticket_model.train import (
+from evaluate import load_model, predict_proba
+from train import (
     DEFAULT_CSV,
     DEFAULT_SAVE_PATH,
     PROJECT_ROOT,

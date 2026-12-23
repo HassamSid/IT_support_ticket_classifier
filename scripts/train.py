@@ -6,10 +6,10 @@ Ticket Classification dataset (``dataset/all_tickets_processed_improved_v3.csv``
 The script is dataset-agnostic; point ``--csv``, ``--target`` and ``--text-cols``
 at any CSV with a label column and one or more text columns.
 
-Examples:
-    python train.py
-    python train.py --epochs 30 --batch-size 128
-    python train.py --csv dataset/customer_support_tickets.csv \\
+Examples (run from the repository root):
+    python scripts/train.py
+    python scripts/train.py --epochs 30 --batch-size 128
+    python scripts/train.py --csv dataset/customer_support_tickets.csv \\
         --target "Ticket Type" --text-cols "Ticket Subject" "Ticket Description" \\
         --save-path models/customer_support_attention.pt
 
@@ -43,7 +43,8 @@ from sklearn.metrics import (
 from sklearn.model_selection import train_test_split
 from torch.utils.data import DataLoader, Dataset
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+SCRIPTS_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = SCRIPTS_DIR.parent
 DEFAULT_CSV = PROJECT_ROOT / "dataset" / "all_tickets_processed_improved_v3.csv"
 DEFAULT_SAVE_PATH = PROJECT_ROOT / "models" / "kaggle_topic_attention.pt"
 
@@ -331,7 +332,7 @@ def evaluate(
     }
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="Path to the CSV dataset")
     parser.add_argument("--target", default="Topic_group", help="Name of the label column")
@@ -373,7 +374,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default="auto", help="'auto', 'cpu', 'cuda' or 'cuda:0'")
     parser.add_argument("--show-attention", action="store_true", help="Print top attended tokens for one test ticket")
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 def resolve_device(name: str) -> torch.device:
@@ -400,8 +401,8 @@ def split_data(
     return train_texts, val_texts, test_texts, train_labels, val_labels, test_labels
 
 
-def main() -> None:
-    args = parse_args()
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
     set_seed(args.seed)
     device = resolve_device(args.device)
 

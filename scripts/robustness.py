@@ -16,8 +16,8 @@ Outputs:
     reports/figures/robustness.png
 
 Examples:
-    python robustness.py
-    python robustness.py --checkpoint models/kaggle_topic_attention.pt
+    python scripts/robustness.py
+    python scripts/robustness.py --checkpoint models/kaggle_topic_attention.pt
 """
 
 from __future__ import annotations
@@ -34,8 +34,8 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import accuracy_score, f1_score
 
-from ticket_model.evaluate import load_model, predict_proba
-from ticket_model.train import (
+from evaluate import load_model, predict_proba
+from train import (
     DEFAULT_CSV,
     DEFAULT_SAVE_PATH,
     PROJECT_ROOT,
@@ -296,7 +296,7 @@ def main() -> None:
     lines.append("## Reproduction")
     lines.append("")
     lines.append("```powershell")
-    lines.append(".venv\\Scripts\\python.exe robustness.py")
+    lines.append(".venv\\Scripts\\python.exe scripts\\robustness.py")
     lines.append("```")
     lines.append("")
 

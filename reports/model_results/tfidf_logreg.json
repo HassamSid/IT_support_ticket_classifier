@@ -1,0 +1,172 @@
+{
+  "key": "tfidf_logreg",
+  "display_name": "TF-IDF + LogisticRegression",
+  "family": "tfidf",
+  "script": "train_tfidf_logreg.py",
+  "num_layers": null,
+  "pooling": null,
+  "n_params": 100000,
+  "best_epoch": null,
+  "val_accuracy": null,
+  "val_macro_f1": null,
+  "seconds": null,
+  "note": "reused existing model; word 1-2 grams, min_df=2, 100,000 features",
+  "model_path": "models\\ablations\\tfidf_logreg.joblib",
+  "test_loss": null,
+  "n_test": 7176,
+  "accuracy": 0.8496376811594203,
+  "macro_precision": 0.8972618367901458,
+  "macro_recall": 0.8003725587154367,
+  "macro_f1": 0.8405431600940654,
+  "weighted_f1": 0.849351243999538,
+  "classes": [
+    "Access",
+    "Administrative rights",
+    "HR Support",
+    "Hardware",
+    "Internal Project",
+    "Miscellaneous",
+    "Purchase",
+    "Storage"
+  ],
+  "per_class": [
+    {
+      "class": "Access",
+      "precision": 0.9206185567010309,
+      "recall": 0.8353601496725912,
+      "f1": 0.8759195684158901,
+      "support": 1069
+    },
+    {
+      "class": "Administrative rights",
+      "precision": 0.903954802259887,
+      "recall": 0.6060606060606061,
+      "f1": 0.7256235827664399,
+      "support": 264
+    },
+    {
+      "class": "HR Support",
+      "precision": 0.857396449704142,
+      "recall": 0.8846153846153846,
+      "f1": 0.8707932692307693,
+      "support": 1638
+    },
+    {
+      "class": "Hardware",
+      "precision": 0.7760199833472107,
+      "recall": 0.9128305582761999,
+      "f1": 0.8388838883888389,
+      "support": 2042
+    },
+    {
+      "class": "Internal Project",
+      "precision": 0.9475806451612904,
+      "recall": 0.7389937106918238,
+      "f1": 0.8303886925795053,
+      "support": 318
+    },
+    {
+      "class": "Miscellaneous",
+      "precision": 0.8334937439846006,
+      "recall": 0.817752596789424,
+      "f1": 0.8255481410867492,
+      "support": 1059
+    },
+    {
+      "class": "Purchase",
+      "precision": 0.9810725552050473,
+      "recall": 0.8405405405405405,
+      "f1": 0.9053857350800583,
+      "support": 370
+    },
+    {
+      "class": "Storage",
+      "precision": 0.9579579579579579,
+      "recall": 0.7668269230769231,
+      "f1": 0.8518024032042724,
+      "support": 416
+    }
+  ],
+  "confusion_matrix": [
+    [
+      893,
+      1,
+      41,
+      86,
+      2,
+      42,
+      0,
+      4
+    ],
+    [
+      10,
+      160,
+      10,
+      80,
+      0,
+      4,
+      0,
+      0
+    ],
+    [
+      17,
+      1,
+      1449,
+      123,
+      1,
+      42,
+      0,
+      5
+    ],
+    [
+      30,
+      11,
+      74,
+      1864,
+      4,
+      52,
+      6,
+      1
+    ],
+    [
+      4,
+      1,
+      28,
+      33,
+      235,
+      17,
+      0,
+      0
+    ],
+    [
+      9,
+      0,
+      58,
+      118,
+      5,
+      866,
+      0,
+      3
+    ],
+    [
+      2,
+      2,
+      5,
+      42,
+      1,
+      6,
+      311,
+      1
+    ],
+    [
+      5,
+      1,
+      25,
+      56,
+      0,
+      10,
+      0,
+      319
+    ]
+  ]
+}

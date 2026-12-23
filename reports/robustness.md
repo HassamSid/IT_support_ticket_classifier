@@ -40,13 +40,13 @@ Clean accuracy here (0.861) and macro F1 (0.862) match the checkpoint's stored t
 - **Word shuffling:** accuracy 0.860 (drop of 0.001), with 2.2% of predictions changing. Because the model uses positional embeddings and self-attention, this quantifies how much it relies on token order versus keyword presence.
 - **Worst condition:** `dropout_40pct` (accuracy 0.784, drop of 0.077); largest prediction churn: `truncate_half` (16.1%).
 - Mean confidence stays relatively high under every perturbation, the same
-  overconfidence pattern examined in `abstention.py`.
+  overconfidence pattern examined in `scripts/abstention.py`.
 - Caveat: these perturbations are synthetic and uniform; real tickets have
   non-uniform noise (domain jargon, non-English text, copy-pasted headers).
 
 ## Reproduction
 
 ```powershell
-.venv\Scripts\python.exe robustness.py
+.venv\Scripts\python.exe scripts\robustness.py
 ```
 

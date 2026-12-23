@@ -15,8 +15,8 @@ Outputs:
     reports/zenodo_predictions.csv      per-ticket predictions
 
 Examples:
-    python evaluate.py
-    python evaluate.py --checkpoint models/kaggle_topic_attention.pt
+    python scripts/evaluate.py
+    python scripts/evaluate.py --checkpoint models/kaggle_topic_attention.pt
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ import torch.nn as nn
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
 
-from ticket_model.train import PROJECT_ROOT, TicketAttentionClassifier, encode, resolve_device, tokenize
+from train import PROJECT_ROOT, TicketAttentionClassifier, encode, resolve_device, tokenize
 
 DEFAULT_CHECKPOINT = PROJECT_ROOT / "models" / "kaggle_topic_attention.pt"
 DEFAULT_DATA_DIR = PROJECT_ROOT / "dataset"
@@ -76,7 +76,7 @@ def load_model(
     checkpoint_path: Path, device: torch.device
 ) -> tuple[TicketAttentionClassifier, dict, dict]:
     if not checkpoint_path.exists():
-        raise SystemExit(f"Checkpoint not found: {checkpoint_path}\nRun `python train.py` first.")
+        raise SystemExit(f"Checkpoint not found: {checkpoint_path}\nRun `python scripts/train_full_attention.py` or `python scripts/train.py` first.")
     checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
     config = checkpoint["config"]
     model = TicketAttentionClassifier(

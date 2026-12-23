@@ -1,0 +1,172 @@
+{
+  "key": "one_layer",
+  "display_name": "One attention block (1)",
+  "family": "neural",
+  "script": "train_one_layer.py",
+  "num_layers": 1,
+  "pooling": "attention",
+  "n_params": 1291016,
+  "best_epoch": 2,
+  "val_accuracy": 0.863015607580825,
+  "val_macro_f1": 0.8650250799123798,
+  "seconds": null,
+  "note": "reused existing checkpoint",
+  "model_path": "models\\ablations\\one_layer.pt",
+  "test_loss": 0.40532446024708924,
+  "n_test": 7176,
+  "accuracy": 0.8635730211817169,
+  "macro_precision": 0.8789277759862101,
+  "macro_recall": 0.8544533074231679,
+  "macro_f1": 0.8658459262360987,
+  "weighted_f1": 0.8634372276505892,
+  "classes": [
+    "Access",
+    "Administrative rights",
+    "HR Support",
+    "Hardware",
+    "Internal Project",
+    "Miscellaneous",
+    "Purchase",
+    "Storage"
+  ],
+  "per_class": [
+    {
+      "class": "Access",
+      "precision": 0.8833181403828624,
+      "recall": 0.9064546304957904,
+      "f1": 0.8947368421052632,
+      "support": 1069
+    },
+    {
+      "class": "Administrative rights",
+      "precision": 0.8152610441767069,
+      "recall": 0.7689393939393939,
+      "f1": 0.7914230019493177,
+      "support": 264
+    },
+    {
+      "class": "HR Support",
+      "precision": 0.852411388727484,
+      "recall": 0.8956043956043956,
+      "f1": 0.873474248288181,
+      "support": 1638
+    },
+    {
+      "class": "Hardware",
+      "precision": 0.8514705882352941,
+      "recall": 0.8506366307541626,
+      "f1": 0.8510534051935326,
+      "support": 2042
+    },
+    {
+      "class": "Internal Project",
+      "precision": 0.9381818181818182,
+      "recall": 0.8113207547169812,
+      "f1": 0.8701517706576728,
+      "support": 318
+    },
+    {
+      "class": "Miscellaneous",
+      "precision": 0.8275529865125241,
+      "recall": 0.8111425873465533,
+      "f1": 0.8192656175488794,
+      "support": 1059
+    },
+    {
+      "class": "Purchase",
+      "precision": 0.9378531073446328,
+      "recall": 0.8972972972972973,
+      "f1": 0.9171270718232044,
+      "support": 370
+    },
+    {
+      "class": "Storage",
+      "precision": 0.9253731343283582,
+      "recall": 0.8942307692307693,
+      "f1": 0.9095354523227384,
+      "support": 416
+    }
+  ],
+  "confusion_matrix": [
+    [
+      969,
+      3,
+      28,
+      34,
+      1,
+      28,
+      1,
+      5
+    ],
+    [
+      7,
+      203,
+      7,
+      37,
+      1,
+      7,
+      1,
+      1
+    ],
+    [
+      28,
+      3,
+      1467,
+      72,
+      5,
+      53,
+      3,
+      7
+    ],
+    [
+      61,
+      30,
+      118,
+      1737,
+      6,
+      68,
+      15,
+      7
+    ],
+    [
+      5,
+      1,
+      24,
+      16,
+      258,
+      13,
+      0,
+      1
+    ],
+    [
+      23,
+      3,
+      61,
+      99,
+      4,
+      859,
+      2,
+      8
+    ],
+    [
+      2,
+      3,
+      4,
+      22,
+      0,
+      6,
+      332,
+      1
+    ],
+    [
+      2,
+      3,
+      12,
+      23,
+      0,
+      4,
+      0,
+      372
+    ]
+  ]
+}

@@ -7,8 +7,8 @@ Paste a ticket and the app shows:
     - token-level attention weights over the ticket text
 
 Run:
-    python app.py
-    python app.py --checkpoint models/kaggle_topic_attention.pt --device cpu
+    python scripts/app.py
+    python scripts/app.py --checkpoint models/kaggle_topic_attention.pt --device cpu
 
 Research demo only: the model was trained on preprocessed Kaggle tickets with
 eight categories. On real tickets from a different helpdesk the accuracy is
@@ -26,8 +26,8 @@ import gradio as gr
 import numpy as np
 import torch
 
-from ticket_model.evaluate import load_model
-from ticket_model.train import DEFAULT_SAVE_PATH, PROJECT_ROOT, encode, resolve_device, tokenize
+from evaluate import load_model
+from train import DEFAULT_SAVE_PATH, PROJECT_ROOT, encode, resolve_device, tokenize
 
 DEFAULT_CHECKPOINT = DEFAULT_SAVE_PATH
 DEFAULT_THRESHOLD = 0.70

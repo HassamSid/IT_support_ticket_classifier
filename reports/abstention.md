@@ -97,6 +97,6 @@
 ## Reproduction
 
 ```powershell
-.venv\Scripts\python.exe abstention.py
+.venv\Scripts\python.exe scripts\abstention.py
 ```
 

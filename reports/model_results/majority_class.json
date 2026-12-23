@@ -1,0 +1,172 @@
+{
+  "key": "majority_class",
+  "display_name": "Majority class",
+  "family": "trivial",
+  "script": "train_majority_class.py",
+  "num_layers": null,
+  "pooling": null,
+  "n_params": 0,
+  "best_epoch": null,
+  "val_accuracy": null,
+  "val_macro_f1": null,
+  "seconds": null,
+  "note": "reused existing model; always predicts Hardware",
+  "model_path": "models\\ablations\\majority_class.json",
+  "test_loss": null,
+  "n_test": 7176,
+  "accuracy": 0.2845596432552954,
+  "macro_precision": 0.03556995540691193,
+  "macro_recall": 0.125,
+  "macro_f1": 0.0553807767411586,
+  "weighted_f1": 0.12607307258132203,
+  "classes": [
+    "Access",
+    "Administrative rights",
+    "HR Support",
+    "Hardware",
+    "Internal Project",
+    "Miscellaneous",
+    "Purchase",
+    "Storage"
+  ],
+  "per_class": [
+    {
+      "class": "Access",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 1069
+    },
+    {
+      "class": "Administrative rights",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 264
+    },
+    {
+      "class": "HR Support",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 1638
+    },
+    {
+      "class": "Hardware",
+      "precision": 0.2845596432552954,
+      "recall": 1.0,
+      "f1": 0.4430462139292688,
+      "support": 2042
+    },
+    {
+      "class": "Internal Project",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 318
+    },
+    {
+      "class": "Miscellaneous",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 1059
+    },
+    {
+      "class": "Purchase",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 370
+    },
+    {
+      "class": "Storage",
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "support": 416
+    }
+  ],
+  "confusion_matrix": [
+    [
+      0,
+      0,
+      0,
+      1069,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      264,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      1638,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      2042,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      318,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      1059,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      370,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      416,
+      0,
+      0,
+      0,
+      0
+    ]
+  ]
+}
