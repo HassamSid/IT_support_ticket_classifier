@@ -62,7 +62,6 @@ MODEL_ORDER = [
     "mean_pooling",
     "tfidf_logreg",
     "tfidf_linearsvc",
-    "majority_class",
 ]
 
 MODEL_SPECS: dict[str, dict[str, Any]] = {
@@ -114,20 +113,11 @@ MODEL_SPECS: dict[str, dict[str, Any]] = {
         "num_layers": None,
         "pooling": None,
     },
-    "majority_class": {
-        "display_name": "Majority class",
-        "family": "trivial",
-        "script": "train_majority_class.py",
-        "save_path": ABLATION_DIR / "majority_class.json",
-        "num_layers": None,
-        "pooling": None,
-    },
 }
 
 FAMILY_COLORS = {
     "neural": "#2f6db3",
     "tfidf": "#d9822b",
-    "trivial": "#8a8f98",
 }
 
 COMPARISON_METRICS = [
@@ -477,7 +467,7 @@ def df_map_labels(target: pd.Series, class_to_idx: dict[str, int]) -> np.ndarray
 
 
 # ---------------------------------------------------------------------------
-# Classical / trivial baseline scripts
+# Classical baseline scripts
 # ---------------------------------------------------------------------------
 
 

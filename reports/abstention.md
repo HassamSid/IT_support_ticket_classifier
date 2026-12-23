@@ -1,8 +1,8 @@
 # Calibration and abstention analysis
 
-- Checkpoint: `E:\D Backup\VS\Ticket_model\models\kaggle_topic_attention.pt`
+- Checkpoint: `models/kaggle_topic_attention.pt`
 - In-domain test split: 7,176 Kaggle tickets (seed 42)
-- External set: Zenodo test split, 449 of 657 tickets mapped to the coarse scheme
+- External set: Zenodo test split, 657 of 657 tickets mapped directly to model classes
 - Device: `cuda`
 
 ## In-domain calibration (Kaggle test)
@@ -49,14 +49,14 @@
 
 ## Calibration under distribution shift (Zenodo real tickets)
 
-- Coarse-bucket accuracy on the 449 mapped tickets: **0.577**
-- Mean coarse-bucket confidence: **0.901**
-- Overconfidence gap: **+0.324**
-- Expected Calibration Error on coarse predictions (15 bins): **0.354**
-- Mean raw 8-class top-1 confidence: 0.838 across all 657 tickets (the model's 8-class scores are not the coarse-bucket probabilities).
+- Raw 8-class accuracy on the 657 mapped tickets: **0.476**
+- Mean top-1 confidence: **0.838**
+- Overconfidence gap: **+0.361**
+- Expected Calibration Error on raw predictions (15 bins): **0.361**
+- Predictions are direct argmax over the 8 Kaggle classes; no bucketing or probability renormalisation is applied.
 - Token coverage of the Zenodo test text by the training vocabulary: 74.0% (OOV 26.0%).
 
-### Zenodo coarse reliability bins
+### Zenodo reliability bins
 
 | Confidence bin | Count | Mean confidence | Accuracy | Gap (acc - conf) |
 |---|---:|---:|---:|---:|
@@ -64,34 +64,34 @@
 | [0.07, 0.13) | 0 | n/a | n/a | n/a |
 | [0.13, 0.20) | 0 | n/a | n/a | n/a |
 | [0.20, 0.27) | 0 | n/a | n/a | n/a |
-| [0.27, 0.33) | 0 | n/a | n/a | n/a |
-| [0.33, 0.40) | 4 | 0.355 | 0.000 | -0.355 |
-| [0.40, 0.47) | 1 | 0.434 | 0.000 | -0.434 |
-| [0.47, 0.53) | 8 | 0.505 | 0.625 | +0.120 |
-| [0.53, 0.60) | 11 | 0.572 | 0.636 | +0.064 |
-| [0.60, 0.67) | 8 | 0.641 | 0.125 | -0.516 |
-| [0.67, 0.73) | 20 | 0.697 | 0.950 | +0.253 |
-| [0.73, 0.80) | 13 | 0.767 | 0.231 | -0.537 |
-| [0.80, 0.87) | 30 | 0.843 | 0.733 | -0.110 |
-| [0.87, 0.93) | 76 | 0.906 | 0.711 | -0.195 |
-| [0.93, 1.00) | 278 | 0.967 | 0.532 | -0.435 |
+| [0.27, 0.33) | 1 | 0.332 | 0.000 | -0.332 |
+| [0.33, 0.40) | 7 | 0.363 | 0.286 | -0.077 |
+| [0.40, 0.47) | 64 | 0.450 | 0.031 | -0.419 |
+| [0.47, 0.53) | 15 | 0.499 | 0.333 | -0.166 |
+| [0.53, 0.60) | 18 | 0.567 | 0.333 | -0.234 |
+| [0.60, 0.67) | 16 | 0.637 | 0.188 | -0.450 |
+| [0.67, 0.73) | 27 | 0.690 | 0.667 | -0.023 |
+| [0.73, 0.80) | 18 | 0.773 | 0.278 | -0.496 |
+| [0.80, 0.87) | 44 | 0.836 | 0.591 | -0.245 |
+| [0.87, 0.93) | 140 | 0.907 | 0.636 | -0.271 |
+| [0.93, 1.00) | 307 | 0.959 | 0.511 | -0.448 |
 
 ### Zenodo abstention thresholds
 
 | Threshold | Accepted | Coverage | Accuracy on accepted | Mean confidence | Errors accepted | Share of errors rejected |
 |---:|---:|---:|---:|---:|---:|---:|
-| 0.00 | 449 | 100.00% | 0.577 | 0.901 | 190 | 0.0% |
-| 0.50 | 441 | 98.22% | 0.583 | 0.909 | 184 | 3.2% |
-| 0.60 | 425 | 94.65% | 0.581 | 0.923 | 178 | 6.3% |
-| 0.70 | 407 | 90.65% | 0.582 | 0.934 | 170 | 10.5% |
-| 0.80 | 384 | 85.52% | 0.583 | 0.946 | 160 | 15.8% |
-| 0.90 | 331 | 73.72% | 0.565 | 0.959 | 144 | 24.2% |
+| 0.00 | 657 | 100.00% | 0.476 | 0.838 | 344 | 0.0% |
+| 0.50 | 578 | 87.98% | 0.529 | 0.892 | 272 | 20.9% |
+| 0.60 | 552 | 84.02% | 0.540 | 0.908 | 254 | 26.2% |
+| 0.70 | 516 | 78.54% | 0.543 | 0.925 | 236 | 31.4% |
+| 0.80 | 491 | 74.73% | 0.554 | 0.933 | 219 | 36.3% |
+| 0.90 | 391 | 59.51% | 0.537 | 0.951 | 181 | 47.4% |
 
 ## Key findings
 
 - On the Kaggle test split the model is reasonably well calibrated overall (ECE 0.041), with a small overconfidence gap of +0.041. The low-confidence bins are small, so the ECE is driven by the high-confidence bins where most predictions live.
 - Rejecting predictions below 0.70 keeps 89.9% of tickets at 90.2% accuracy and rejects 36.7% of all errors; a 0.90 threshold keeps 74.1% of tickets at 94.7% accuracy.
-- On real Zenodo tickets the coarse predictions are much more overconfident (+0.324 gap, ECE 0.354). At a 0.70 threshold, coverage is 90.6% but accuracy on accepted tickets is only 58.2%; at 0.90 it is 73.7% coverage and 56.5% accuracy. A threshold tuned on Kaggle would therefore not be safe in production.
+- On real Zenodo tickets the raw 8-class predictions are much more overconfident (+0.361 gap, ECE 0.361). At a 0.70 threshold, coverage is 78.5% but accuracy on accepted tickets is only 54.3%; at 0.90 it is 59.5% coverage and 53.7% accuracy. A threshold tuned on Kaggle would therefore not be safe in production.
 - Practical takeaway: use abstention on in-domain data, but recalibrate thresholds on labelled target-domain tickets (or use temperature scaling / a held-out real validation set) before routing.
 
 ## Reproduction

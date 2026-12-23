@@ -168,7 +168,6 @@ def plot_metric_figures(results: list[dict[str, Any]], figures_dir: Path) -> Non
         for label, color in [
             ("Neural variants", FAMILY_COLORS["neural"]),
             ("TF-IDF baselines", FAMILY_COLORS["tfidf"]),
-            ("Trivial baseline", FAMILY_COLORS["trivial"]),
         ]
     ]
     fig.legend(handles=family_handles, loc="lower right", ncol=3, frameon=False, fontsize=9)
@@ -317,7 +316,6 @@ def write_report(
     lines.append(
         "- TF-IDF rows report the number of vectorizer features in the parameters column."
     )
-    lines.append("- Majority-class parameters are 0; it always predicts the most frequent class.")
     lines.append("")
 
     if show_figures:

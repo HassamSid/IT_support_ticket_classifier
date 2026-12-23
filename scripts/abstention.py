@@ -6,8 +6,8 @@ Two questions are answered:
    confidences match accuracy (ECE, reliability diagram), and what happens to
    accuracy and coverage when low-confidence predictions are rejected?
 2. Under distribution shift (Zenodo real tickets): does the same confidence
-   threshold still mean the same thing? Coarse-bucket confidence is compared
-   with coarse-bucket accuracy on the 449 mapped tickets.
+   threshold still mean the same thing? Raw 8-class confidence is compared
+   with accuracy after mapping each Zenodo queue to a model class on all 657 tickets.
 
 Outputs:
     reports/abstention.md
@@ -33,10 +33,9 @@ import pandas as pd
 from sklearn.metrics import accuracy_score, f1_score
 
 from evaluate import (
-    BUCKETS,
-    ZENODO_TO_BUCKET,
-    coarse_bucket_probs,
+    ZENODO_TO_KAGGLE,
     coverage_stats,
+    display_path,
     load_model,
     predict_proba,
 )
@@ -191,33 +190,29 @@ def main() -> None:
     )
 
     # ------------------------------------------------------------------
-    # External: Zenodo real tickets, coarse buckets
+    # External: Zenodo real tickets, mapped directly to model classes
     # ------------------------------------------------------------------
     x_test = pd.read_csv(args.data_dir / "X_test.csv")
     y_test = pd.read_csv(args.data_dir / "y_test.csv")
     zen = x_test.merge(y_test, on="id", how="inner")
     zen["text"] = zen["text"].fillna("").astype(str)
     zen["category_truth"] = zen["category_truth"].astype(str).str.strip()
+    zen["true_label"] = zen["category_truth"].map(ZENODO_TO_KAGGLE)
+    if zen["true_label"].isna().any():
+        missing = sorted(zen.loc[zen["true_label"].isna(), "category_truth"].unique().tolist())
+        raise SystemExit(f"Zenodo queues missing from ZENODO_TO_KAGGLE: {missing}")
 
     zen_probs = predict_proba(model, zen["text"].tolist(), vocab, max_len, device, args.batch_size)
-    bucket_probs = coarse_bucket_probs(zen_probs, classes)
-    bucket_preds = bucket_probs.argmax(axis=1)
-    bucket_conf = bucket_probs.max(axis=1)
-    raw_conf = zen_probs.max(axis=1)
-    zen["true_bucket"] = zen["category_truth"].map(ZENODO_TO_BUCKET)
-    mapped_mask = zen["true_bucket"].notna().to_numpy()
-    mapped_truth = zen.loc[mapped_mask, "true_bucket"].to_numpy()
-    bucket_to_idx = {name: i for i, name in enumerate(BUCKETS)}
-    mapped_labels = np.array([bucket_to_idx[t] for t in mapped_truth], dtype=np.int64)
-    mapped_preds = bucket_preds[mapped_mask]
-    mapped_conf = bucket_conf[mapped_mask]
-    mapped_correct = mapped_preds == mapped_labels
+    zen_preds = zen_probs.argmax(axis=1)
+    zen_conf = zen_probs.max(axis=1)
+    mapped_labels = zen["true_label"].map(class_to_idx).to_numpy(dtype=np.int64)
+    mapped_correct = zen_preds == mapped_labels
     mapped_accuracy = float(mapped_correct.mean())
-    zen_mean_conf = float(mapped_conf.mean())
+    zen_mean_conf = float(zen_conf.mean())
     zen_overconfidence = zen_mean_conf - mapped_accuracy
-    zen_ece, zen_bins = calibration_bins(mapped_conf, mapped_correct, args.bins)
+    zen_ece, zen_bins = calibration_bins(zen_conf, mapped_correct, args.bins)
     zen_thresholds = threshold_table(
-        mapped_conf, mapped_correct, mapped_labels, mapped_preds, ZENODO_THRESHOLDS, len(BUCKETS)
+        zen_conf, mapped_correct, mapped_labels, zen_preds, ZENODO_THRESHOLDS, len(classes)
     )
     vocab_stats = coverage_stats(zen["text"].tolist(), vocab)
 
@@ -288,9 +283,9 @@ def main() -> None:
     lines: list[str] = []
     lines.append("# Calibration and abstention analysis")
     lines.append("")
-    lines.append(f"- Checkpoint: `{args.checkpoint}`")
+    lines.append(f"- Checkpoint: `{display_path(args.checkpoint)}`")
     lines.append(f"- In-domain test split: {len(test_labels):,} Kaggle tickets (seed {args.seed})")
-    lines.append(f"- External set: Zenodo test split, {int(mapped_mask.sum())} of {len(zen)} tickets mapped to the coarse scheme")
+    lines.append(f"- External set: Zenodo test split, {len(zen)} of {len(zen)} tickets mapped directly to model classes")
     lines.append(f"- Device: `{device}`")
     lines.append("")
     lines.append("## In-domain calibration (Kaggle test)")
@@ -327,21 +322,18 @@ def main() -> None:
     lines.append("## Calibration under distribution shift (Zenodo real tickets)")
     lines.append("")
     lines.append(
-        f"- Coarse-bucket accuracy on the {int(mapped_mask.sum())} mapped tickets: **{mapped_accuracy:.3f}**"
+        f"- Raw 8-class accuracy on the {len(zen)} mapped tickets: **{mapped_accuracy:.3f}**"
     )
-    lines.append(f"- Mean coarse-bucket confidence: **{zen_mean_conf:.3f}**")
+    lines.append(f"- Mean top-1 confidence: **{zen_mean_conf:.3f}**")
     lines.append(f"- Overconfidence gap: **{zen_overconfidence:+.3f}**")
-    lines.append(f"- Expected Calibration Error on coarse predictions ({args.bins} bins): **{zen_ece:.3f}**")
-    lines.append(
-        f"- Mean raw 8-class top-1 confidence: {float(raw_conf.mean()):.3f} across all {len(zen)} tickets "
-        f"(the model's 8-class scores are not the coarse-bucket probabilities)."
-    )
+    lines.append(f"- Expected Calibration Error on raw predictions ({args.bins} bins): **{zen_ece:.3f}**")
+    lines.append("- Predictions are direct argmax over the 8 Kaggle classes; no bucketing or probability renormalisation is applied.")
     lines.append(
         f"- Token coverage of the Zenodo test text by the training vocabulary: {vocab_stats['token_coverage']:.1%} "
         f"(OOV {1 - vocab_stats['token_coverage']:.1%})."
     )
     lines.append("")
-    lines.append("### Zenodo coarse reliability bins")
+    lines.append("### Zenodo reliability bins")
     lines.append("")
     lines.append("| Confidence bin | Count | Mean confidence | Accuracy | Gap (acc - conf) |")
     lines.append("|---|---:|---:|---:|---:|")
@@ -383,7 +375,7 @@ def main() -> None:
         f"a 0.90 threshold keeps {t90['coverage']:.1%} of tickets at {t90['selective_accuracy']:.1%} accuracy."
     )
     lines.append(
-        f"- On real Zenodo tickets the coarse predictions are much more overconfident "
+        f"- On real Zenodo tickets the raw 8-class predictions are much more overconfident "
         f"({zen_overconfidence:+.3f} gap, ECE {zen_ece:.3f}). At a 0.70 threshold, coverage is "
         f"{z70['coverage']:.1%} but accuracy on accepted tickets is only {z70['selective_accuracy']:.1%}; "
         f"at 0.90 it is {z90['coverage']:.1%} coverage and {z90['selective_accuracy']:.1%} accuracy. "
@@ -405,7 +397,7 @@ def main() -> None:
     args.report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     print(f"Kaggle ECE: {ece:.3f} | mean confidence {float(confidences.mean()):.3f} | accuracy {accuracy:.3f}")
-    print(f"Zenodo coarse ECE: {zen_ece:.3f} | mean confidence {zen_mean_conf:.3f} | accuracy {mapped_accuracy:.3f}")
+    print(f"Zenodo ECE: {zen_ece:.3f} | mean confidence {zen_mean_conf:.3f} | accuracy {mapped_accuracy:.3f}")
     print(f"\nReport saved to: {args.report_path}")
     print(f"Thresholds CSV saved to: {args.thresholds_csv}")
     print(f"Figure saved to: {args.figure_path}")

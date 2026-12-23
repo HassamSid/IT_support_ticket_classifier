@@ -8,7 +8,6 @@ The proposed models each have a standalone training script under ``scripts/``:
     train_mean_pooling.py     mean_pooling  2 attention blocks + masked mean pooling
     train_tfidf_logreg.py     tfidf_logreg  TF-IDF (1-2 grams) + LogisticRegression
     train_tfidf_linearsvc.py  tfidf_linearsvc  TF-IDF (1-2 grams) + LinearSVC
-    train_majority_class.py   majority_class  always predicts the most frequent class
 
 This script invokes those scripts on the same stratified 70 / 15 / 15 split
 (seed 42), reuses existing result artifacts unless ``--force-retrain`` is
@@ -206,7 +205,7 @@ def write_report(rows: list[dict[str, Any]], args: argparse.Namespace) -> None:
             f"{_fmt(row['seconds'], 1)} |"
         )
     lines.append("")
-    lines.append("## Classical and trivial baselines")
+    lines.append("## Classical baselines")
     lines.append("")
     lines.append(
         "| Baseline | Training script | Features / params | Test accuracy | "

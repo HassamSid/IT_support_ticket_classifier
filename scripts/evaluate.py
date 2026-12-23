@@ -5,10 +5,9 @@ attention model) and evaluates it on the Zenodo "Classification of IT Support
 Tickets" test split: 657 genuine, manually labelled tickets from a different
 company. Nothing is trained here.
 
-Because the two datasets use different taxonomies, results are reported on a
-coarse four-bucket scheme shared by both. The mapping is printed and saved with
-the report; categories without a defensible counterpart are excluded from
-scoring and listed explicitly.
+Each Zenodo queue is mapped directly to one of the model's 8 classes. The
+classifier's raw argmax prediction is then compared with the mapped label on
+all 657 tickets; there is no bucketing, renormalisation, or exclusion.
 
 Outputs:
     reports/zenodo_transfer.md          markdown report
@@ -29,7 +28,7 @@ import pandas as pd
 import torch
 import torch.nn as nn
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS
-from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
+from sklearn.metrics import accuracy_score, classification_report, f1_score
 
 from train import PROJECT_ROOT, TicketAttentionClassifier, encode, resolve_device, tokenize
 
@@ -38,23 +37,24 @@ DEFAULT_DATA_DIR = PROJECT_ROOT / "dataset"
 DEFAULT_REPORT_PATH = PROJECT_ROOT / "reports" / "zenodo_transfer.md"
 DEFAULT_PREDICTIONS_PATH = PROJECT_ROOT / "reports" / "zenodo_predictions.csv"
 
-# Coarse label scheme shared by the Kaggle and Zenodo taxonomies. Only categories
-# with a defensible counterpart are mapped; the rest are excluded from scoring.
-BUCKETS = ["Accounts & Access", "Hardware & Devices", "Files & Storage", "General / Other"]
+# Manual mapping from each Zenodo queue to the closest class predicted by the
+# Kaggle-trained model. Every Zenodo queue maps to exactly one model class.
+ZENODO_TO_KAGGLE = {
+    "Active Directory": "Access",
+    "Computer-Services": "Hardware",
+    "EOL": "Hardware",
+    "Fileservice": "Storage",
+    "O365": "Miscellaneous",
+    "Software": "Administrative rights",
+    "Support general": "Miscellaneous",
+}
 
-KAGGLE_TO_BUCKET = {
-    "Access": "Accounts & Access",
-    "Administrative rights": "Accounts & Access",
-    "Hardware": "Hardware & Devices",
-    "Storage": "Files & Storage",
-    "Miscellaneous": "General / Other",
-}
-ZENODO_TO_BUCKET = {
-    "Active Directory": "Accounts & Access",
-    "Computer-Services": "Hardware & Devices",
-    "Fileservice": "Files & Storage",
-    "Support general": "General / Other",
-}
+
+def display_path(path: Path) -> str:
+    try:
+        return path.resolve().relative_to(PROJECT_ROOT.resolve()).as_posix()
+    except ValueError:
+        return str(path)
 
 
 def parse_args() -> argparse.Namespace:
@@ -117,23 +117,6 @@ def predict_proba(
     return np.concatenate(all_probs, axis=0)
 
 
-def coarse_bucket_probs(probs: np.ndarray, classes: list[str]) -> np.ndarray:
-    """Sum class probabilities into the four buckets, then renormalise.
-
-    Classes without a bucket counterpart (HR Support, Purchase, Internal Project)
-    are dropped and the remaining probability mass is renormalised. This is the
-    "constrained" transfer prediction.
-    """
-    indices: list[list[int]] = []
-    for bucket in BUCKETS:
-        idx = [i for i, name in enumerate(classes) if KAGGLE_TO_BUCKET.get(name) == bucket]
-        if not idx:
-            raise SystemExit(f"Checkpoint classes do not map to bucket {bucket!r}: {classes}")
-        indices.append(idx)
-    bucket_probs = np.stack([probs[:, idx].sum(axis=1) for idx in indices], axis=1)
-    return bucket_probs / bucket_probs.sum(axis=1, keepdims=True)
-
-
 def coverage_stats(texts: list[str], vocab: dict[str, int]) -> dict[str, float]:
     tokens = [token for text in texts for token in tokenize(text)]
     content_tokens = [t for t in tokens if len(t) > 2 and t not in ENGLISH_STOP_WORDS]
@@ -157,12 +140,13 @@ def coverage_stats(texts: list[str], vocab: dict[str, int]) -> dict[str, float]:
     }
 
 
-def format_confusion(matrix: np.ndarray, labels: list[str]) -> str:
+def format_confusion(matrix: np.ndarray, row_labels: list[str], col_labels: list[str]) -> str:
     width = 24
-    header = " " * width + "".join(f"{label[:16]:>18}" for label in labels)
+    cell_width = 13
+    header = " " * width + "".join(f"{label[:12]:>{cell_width}}" for label in col_labels)
     rows = [header]
-    for label, row in zip(labels, matrix):
-        rows.append(f"{label:<{width}}" + "".join(f"{count:>18d}" for count in row))
+    for label, row in zip(row_labels, matrix):
+        rows.append(f"{label:<{width}}" + "".join(f"{count:>{cell_width}d}" for count in row))
     return "\n".join(rows)
 
 
@@ -182,40 +166,61 @@ def main() -> None:
     df = x_test.merge(y_test, on="id", how="inner")
     df["text"] = df["text"].fillna("").astype(str)
     df["category_truth"] = df["category_truth"].astype(str).str.strip()
+    df["true_label"] = df["category_truth"].map(ZENODO_TO_KAGGLE)
+
+    unmapped = df[df["true_label"].isna()]
+    if not unmapped.empty:
+        raise SystemExit(
+            "Zenodo queues missing from ZENODO_TO_KAGGLE: "
+            f"{sorted(unmapped['category_truth'].unique().tolist())}"
+        )
 
     probs = predict_proba(model, df["text"].tolist(), vocab, max_len, device, args.batch_size)
     pred_indices = probs.argmax(axis=1)
-    bucket_probs = coarse_bucket_probs(probs, classes)
-    bucket_indices = bucket_probs.argmax(axis=1)
-
     df["pred_label"] = [classes[i] for i in pred_indices]
     df["confidence"] = probs.max(axis=1)
-    df["true_bucket"] = df["category_truth"].map(ZENODO_TO_BUCKET)
-    df["pred_bucket"] = [BUCKETS[i] for i in bucket_indices]
-    df["coarse_confidence"] = bucket_probs.max(axis=1)
-    df["pred_label_bucket"] = df["pred_label"].map(KAGGLE_TO_BUCKET)
 
-    mapped = df[df["true_bucket"].notna()].copy()
-    excluded = df[df["true_bucket"].isna()].copy()
-    if mapped.empty:
-        raise SystemExit("No Zenodo test rows map to the coarse buckets. Check the label mapping.")
+    target_labels = [name for name in classes if name in set(ZENODO_TO_KAGGLE.values())]
+    y_true = df["true_label"].tolist()
+    y_pred = df["pred_label"].tolist()
 
     stats = coverage_stats(df["text"].tolist(), vocab)
-
-    y_true = mapped["true_bucket"].tolist()
-    y_pred = mapped["pred_bucket"].tolist()
     accuracy = accuracy_score(y_true, y_pred)
-    macro_f1 = f1_score(y_true, y_pred, labels=BUCKETS, average="macro", zero_division=0)
-    unconstrained_accuracy = float((mapped["pred_label_bucket"] == mapped["true_bucket"]).mean())
-    unmapped_share = float(df["pred_label_bucket"].isna().mean())
+    macro_f1 = f1_score(y_true, y_pred, labels=target_labels, average="macro", zero_division=0)
+    weighted_f1 = f1_score(y_true, y_pred, labels=target_labels, average="weighted", zero_division=0)
+    outside_share = float((~df["pred_label"].isin(target_labels)).mean())
     report_text = classification_report(
-        y_true, y_pred, labels=BUCKETS, target_names=BUCKETS, digits=3, zero_division=0
+        y_true, y_pred, labels=target_labels, target_names=target_labels, digits=3, zero_division=0
     )
-    matrix = confusion_matrix(y_true, y_pred, labels=BUCKETS)
-    bucket_f1 = f1_score(y_true, y_pred, labels=BUCKETS, average=None, zero_division=0)
-    ranked_buckets = sorted(zip(BUCKETS, bucket_f1), key=lambda item: item[1])
-    weakest_bucket, weakest_f1 = ranked_buckets[0]
-    strongest_bucket, strongest_f1 = ranked_buckets[-1]
+    class_f1 = f1_score(y_true, y_pred, labels=target_labels, average=None, zero_division=0)
+    ranked_classes = sorted(zip(target_labels, class_f1), key=lambda item: item[1])
+    weakest_label, weakest_f1 = ranked_classes[0]
+    strongest_label, strongest_f1 = ranked_classes[-1]
+
+    matrix = np.array(
+        [
+            [
+                sum(1 for true_label, pred_label in zip(y_true, y_pred) if true_label == row and pred_label == col)
+                for col in classes
+            ]
+            for row in target_labels
+        ],
+        dtype=int,
+    )
+
+    queue_rows: list[dict] = []
+    for queue, group in df.groupby("category_truth", sort=False):
+        queue_rows.append(
+            {
+                "queue": queue,
+                "mapped": ZENODO_TO_KAGGLE[queue],
+                "tickets": len(group),
+                "accuracy": float((group["true_label"] == group["pred_label"]).mean()),
+            }
+        )
+    queue_rows.sort(key=lambda row: (-row["tickets"], row["queue"]))
+    best_queue = max(queue_rows, key=lambda row: row["accuracy"])
+    worst_queue = min(queue_rows, key=lambda row: row["accuracy"])
 
     lines: list[str] = []
 
@@ -225,8 +230,8 @@ def main() -> None:
 
     log("# External evaluation: Kaggle-trained model on real Zenodo tickets")
     log()
-    log(f"- Checkpoint: `{args.checkpoint}`")
-    log(f"- Zenodo test split: `{args.data_dir / 'X_test.csv'}` / `y_test.csv`")
+    log(f"- Checkpoint: `{display_path(args.checkpoint)}`")
+    log(f"- Zenodo test split: `{display_path(args.data_dir / 'X_test.csv')}` / `y_test.csv`")
     log(f"- Device: `{device}`")
     if metrics:
         log(
@@ -244,25 +249,19 @@ def main() -> None:
     log("## Dataset coverage")
     log()
     log(f"- Zenodo test rows: **{len(df)}**")
-    log(f"- Scored (mapped to the coarse scheme): **{len(mapped)}**")
-    log(f"- Excluded from scoring: **{len(excluded)}** -> {excluded['category_truth'].value_counts().to_dict()}")
+    log(f"- Mapped to one of the model's 8 classes: **{len(df)}** (100.0%)")
+    log("- Excluded from scoring: **0**")
     log()
     log("## Label mapping")
     log()
-    log("| Kaggle class | Coarse bucket |")
-    log("|---|---|")
-    for kaggle_class in classes:
-        log(f"| {kaggle_class} | {KAGGLE_TO_BUCKET.get(kaggle_class, '(excluded)')} |")
+    log("| Zenodo queue | Tickets | Mapped Kaggle class |")
+    log("|---|---:|---|")
+    for row in queue_rows:
+        log(f"| {row['queue']} | {row['tickets']} | {row['mapped']} |")
     log()
-    log("| Zenodo queue | Coarse bucket |")
-    log("|---|---|")
-    for zenodo_class in sorted(df["category_truth"].unique()):
-        log(f"| {zenodo_class} | {ZENODO_TO_BUCKET.get(zenodo_class, '(excluded)')} |")
-    log()
-    log("This is a coarse, manually defined mapping, not a 1:1 taxonomy; it is published")
-    log("so the transfer numbers can be interpreted. Coarse predictions are constrained to")
-    log("the four mapped buckets: probabilities of unmapped Kaggle classes are dropped and")
-    log("the remaining mass is renormalised.")
+    log("This is a manual queue-to-class mapping, not an exact 1:1 taxonomy. The classifier")
+    log("predicts directly over its 8 Kaggle classes; predictions are the raw argmax, with no")
+    log("bucketing, probability renormalisation, or excluded tickets.")
     log()
     log("## Vocabulary shift")
     log()
@@ -272,23 +271,30 @@ def main() -> None:
     log(f"- Per-ticket OOV: median {stats['median_ticket_oov']:.1%}, p90 {stats['p90_ticket_oov']:.1%}")
     log(f"- Tickets with >30% OOV: **{stats['share_gt_30pct_oov']:.1%}**")
     log()
-    log("## Transfer results (scored subset)")
+    log("## Transfer results (all 657 tickets)")
     log()
     log(f"- **Accuracy: {accuracy:.3f}**")
-    log(f"- **Macro F1: {macro_f1:.3f}**")
-    log(f"- Unconstrained agreement (raw argmax, unmapped predictions count as wrong): {unconstrained_accuracy:.3f}")
-    log(f"- Share of predictions that fall outside the coarse scheme: {unmapped_share:.1%}")
+    log(f"- **Macro F1 ({len(target_labels)} mapped classes): {macro_f1:.3f}**")
+    log(f"- Weighted F1: {weighted_f1:.3f}")
+    log(f"- Predictions in model classes outside the mapped targets: {outside_share:.1%}")
     log()
-    log("### Per-bucket report")
+    log("### Per-class report")
     log()
     log("```")
     log(report_text.rstrip())
     log("```")
     log()
-    log("### Confusion matrix (rows = true, columns = predicted)")
+    log("### Accuracy by Zenodo queue")
+    log()
+    log("| Zenodo queue | Mapped class | Tickets | Accuracy |")
+    log("|---|---|---:|---:|")
+    for row in queue_rows:
+        log(f"| {row['queue']} | {row['mapped']} | {row['tickets']} | {row['accuracy']:.3f} |")
+    log()
+    log("### Confusion matrix (rows = mapped true class, columns = predicted model class)")
     log()
     log("```")
-    log(format_confusion(matrix, BUCKETS))
+    log(format_confusion(matrix, target_labels, classes))
     log("```")
     log()
     log("## Key findings")
@@ -297,32 +303,33 @@ def main() -> None:
         log(f"- In-domain Kaggle test macro F1: **{test_metrics.get('macro_f1', float('nan')):.3f}**")
     log(
         f"- Transfer to real tickets: accuracy **{accuracy:.1%}**, macro F1 **{macro_f1:.3f}** "
-        f"on {len(mapped)} mapped tickets."
+        f"on all {len(df)} mapped tickets."
     )
-    log(f"- Strongest bucket: **{strongest_bucket}** (F1 {strongest_f1:.3f}); weakest: **{weakest_bucket}** (F1 {weakest_f1:.3f}).")
-    log(f"- {stats['share_gt_30pct_oov']:.1%} of real tickets have more than 30% unseen content words.")
+    log(f"- Strongest mapped class: **{strongest_label}** (F1 {strongest_f1:.3f}); weakest: **{weakest_label}** (F1 {weakest_f1:.3f}).")
     log(
-        f"- {len(excluded)} tickets ({len(excluded) / len(df):.1%}) belong to queues with no counterpart "
-        "in the Kaggle taxonomy and are excluded from scoring."
+        f"- Best queue: **{best_queue['queue']}** ({best_queue['accuracy']:.1%}, n={best_queue['tickets']}); "
+        f"weakest: **{worst_queue['queue']}** ({worst_queue['accuracy']:.1%}, n={worst_queue['tickets']})."
     )
+    log(f"- {outside_share:.1%} of predictions fall in model classes not used by the mapping.")
+    log(f"- {stats['share_gt_30pct_oov']:.1%} of real tickets have more than 30% unseen content words.")
     log("- This is a cross-company distribution-shift estimate, not a production accuracy claim.")
+    per_label = max(1, args.examples // len(target_labels))
+    sampled_groups = []
+    for label in target_labels:
+        group = df[df["true_label"] == label]
+        if not group.empty:
+            sampled_groups.append(group.sample(n=min(len(group), per_label), random_state=args.seed))
+    sampled = pd.concat(sampled_groups).head(args.examples)
     log()
-    log(f"## Qualitative examples ({min(args.examples, len(mapped))} sampled)")
+    log(f"## Qualitative examples ({len(sampled)} sampled)")
     log()
-    log("| True queue | True bucket | Predicted (Kaggle) | Coarse prediction | Confidence | Text |")
-    log("|---|---|---|---|---|---|")
-    per_bucket = max(1, args.examples // len(BUCKETS))
-    sampled = pd.concat(
-        [
-            group.sample(n=min(len(group), per_bucket), random_state=args.seed)
-            for _, group in mapped.groupby("true_bucket", sort=False)
-        ]
-    ).head(args.examples)
+    log("| True queue | Mapped class | Predicted | Confidence | Text |")
+    log("|---|---|---|---:|---|")
     for _, row in sampled.iterrows():
         text = " ".join(row["text"].split())[:160].replace("|", "/")
         log(
-            f"| {row['category_truth']} | {row['true_bucket']} | {row['pred_label']} | "
-            f"{row['pred_bucket']} | {row['coarse_confidence']:.2f} | {text} |"
+            f"| {row['category_truth']} | {row['true_label']} | {row['pred_label']} | "
+            f"{row['confidence']:.2f} | {text} |"
         )
     log()
 
@@ -334,11 +341,9 @@ def main() -> None:
         [
             "id",
             "category_truth",
-            "true_bucket",
+            "true_label",
             "pred_label",
-            "pred_bucket",
             "confidence",
-            "coarse_confidence",
             "text",
         ]
     ].to_csv(args.predictions_path, index=False)

@@ -74,7 +74,7 @@ def main() -> None:
     classes = sorted(df[args.target].unique())
     n_classes = len(classes)
     class_counts = df[args.target].value_counts()
-    majority_share = float(class_counts.iloc[0] / len(df))
+    most_frequent_share = float(class_counts.iloc[0] / len(df))
     chance = 1.0 / n_classes
 
     text_lengths = texts.map(lambda t: len(str(t).split()))
@@ -150,7 +150,7 @@ def main() -> None:
     lines.append(f"- Dataset: `{args.csv}`")
     lines.append(f"- Rows with a `{args.target}` label: **{len(df):,}**")
     lines.append(f"- Classes ({n_classes}): {classes}")
-    lines.append(f"- Majority-class share (accuracy of always predicting one class): **{majority_share:.1%}**")
+    lines.append(f"- Most frequent class share: **{most_frequent_share:.1%}**")
     lines.append(f"- Uniform chance level: **{chance:.1%}**")
     lines.append(f"- Text columns: {' + '.join(args.text_cols)}")
     lines.append(
@@ -171,7 +171,7 @@ def main() -> None:
     lines.append("")
     lines.append(f"- TF-IDF features: {len(vectorizer.vocabulary_):,}")
     lines.append(f"- Train accuracy: **{tfidf_train_acc:.1%}**")
-    lines.append(f"- Test accuracy: **{tfidf_test_acc:.1%}** (chance {chance:.1%}, majority {majority_share:.1%})")
+    lines.append(f"- Test accuracy: **{tfidf_test_acc:.1%}** (chance {chance:.1%}, most frequent class {most_frequent_share:.1%})")
     lines.append(f"- Test macro F1: **{tfidf_test_f1:.3f}**")
     lines.append("")
     lines.append("## Attention classifier (`train.py`, same split)")
