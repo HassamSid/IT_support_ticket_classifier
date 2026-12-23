@@ -28,16 +28,15 @@ Main takeaway: the model works reasonably in-domain, but transfer to real helpde
 
 ## Datasets
 
-| Dataset | Size | Use |
-|---|---:|---|
-| Kaggle IT Service Ticket Classification | 47,837 tickets, 8 classes | Train / validation / test |
-| Zenodo IT support tickets (`X_test.csv`, `y_test.csv`) | 657 tickets | External test only, never trained on |
-| `customer_support_tickets.csv` | 8,469 tickets, 5 classes | **Excluded** |
+| Dataset | Source | Size | Use |
+|---|---|---|---|
+| IT Service Ticket Classification | [Kaggle](https://www.kaggle.com/datasets/adisongoh/it-service-ticket-classification-dataset) | 47,837 tickets, 8 classes | Train / validation / test |
+| Classification of IT Support Tickets | [Zenodo](https://zenodo.org/records/7648117) ([DOI](https://doi.org/10.5281/zenodo.7648117)) | 2,229 tickets total; 657-ticket test split, 7 queues | External test only, never trained on |
 
+- **Download files:** place `all_tickets_processed_improved_v3.csv` from Kaggle in `dataset/`; place `X_test.csv` and `y_test.csv` from Zenodo in `dataset/`. The `dataset/` folder is gitignored.
 - **Kaggle split:** stratified 70 / 15 / 15, seed 42 -> 33,485 train / 7,176 validation / 7,176 test.
 - **Kaggle text caveat:** the `Document` column looks preprocessed/anonymized and garbled, not like raw customer text.
 - **Zenodo mapping:** `Active Directory` -> `Access`; `Computer-Services` and `EOL` -> `Hardware`; `Fileservice` -> `Storage`; `Software` -> `Administrative rights`; `O365` and `Support general` -> `Miscellaneous`. All 657 tickets are scored.
-- **Excluded dataset:** `customer_support_tickets.csv` has labels that look random. TF-IDF scores 70.1% train but 19.2% test; the attention model scores 65.3% train but 19.4% test, against ~20% chance. It is never used for training or evaluation.
 
 ## Model
 
@@ -179,7 +178,9 @@ Attention pooling highlights tokens such as `certificates` for Hardware, `mailbo
 # open http://127.0.0.1:7860/
 ```
 
-The Gradio demo shows the predicted class, top-3 probabilities, highlighted attention tokens, OOV rate, and an abstention banner when confidence is below the threshold (default 0.70). It is a research demo, not a production router.
+The Gradio demo has a **Model** dropdown to switch between the six trained models (`full`, `no_blocks`, `one_layer`, `mean_pooling`, `tfidf_logreg`, `tfidf_linearsvc`) and re-scores the current ticket when the selection changes. It shows the predicted class, top-3 probabilities, highlighted attention tokens, OOV rate, and an abstention banner when confidence is below the threshold (default 0.70). TF-IDF baselines show probabilities only; token attention is not available for them. It is a research demo, not a production router.
+
+Pass `--model` to choose the initial dropdown model (default `full`), or `--checkpoint` to override its saved artifact path.
 
 ## How to run
 
@@ -208,7 +209,6 @@ uv sync
 # Other analyses
 .venv\Scripts\python.exe scripts\robustness.py
 .venv\Scripts\python.exe scripts\abstention.py
-.venv\Scripts\python.exe scripts\data_audit.py
 .venv\Scripts\python.exe scripts\attention_examples.py
 .venv\Scripts\python.exe scripts\app.py
 ```
@@ -233,7 +233,6 @@ Ticket_model/
 │   ├── evaluate.py
 │   ├── robustness.py
 │   ├── abstention.py
-│   ├── data_audit.py
 │   ├── attention_examples.py
 │   ├── app.py
 │   └── eda.ipynb
@@ -265,6 +264,5 @@ Ticket_model/
 - `reports/zenodo_transfer.md` - external transfer, mapping, OOV stats
 - `reports/robustness.md` - noise stress test
 - `reports/abstention.md` - calibration and abstention
-- `reports/data_audit.md` - excluded dataset audit
 - `reports/attention_examples.md` - attended tokens
 - `MODEL_CARD.md` - intended use, metrics, limitations

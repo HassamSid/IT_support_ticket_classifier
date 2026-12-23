@@ -11,7 +11,7 @@
 | Parameters | 1,423,496 (1.4M) |
 | Framework | PyTorch 2.14.1, CUDA 13.0, Python 3.14 |
 | Training data | Kaggle IT Service Ticket Classification, 47,837 tickets |
-| Checkpoint | `models/kaggle_topic_attention.pt` (gitignored) |
+| Checkpoint | `models/kaggle_topic_attention.pt` |
 
 ### Architecture
 
@@ -85,10 +85,6 @@ Each Zenodo queue maps directly to one of the model's 8 classes: `Active Directo
 - The model is overconfident on real external tickets; a Kaggle-tuned threshold is unsafe after distribution shift.
 - Word order barely matters, so the model behaves mostly like a keyword classifier.
 
-## Excluded dataset
-
-`customer_support_tickets.csv` (8,469 rows, 5 classes) was audited and excluded. TF-IDF scores 70.1% train / 19.2% test; the attention model scores 65.3% train / 19.4% test, against ~20% chance. Its labels appear independent of the text.
-
 ## Intended use and limitations
 
 - **Intended:** portfolio/research demonstration of training, external evaluation, robustness, calibration, ablation, and a Gradio demo.
@@ -109,7 +105,6 @@ Each Zenodo queue maps directly to one of the model's 8 classes: `Active Directo
 - Rebuild comparison only: `.venv\Scripts\python.exe scripts\compare_models.py`
 - Robustness: `.venv\Scripts\python.exe scripts\robustness.py`
 - Calibration/abstention: `.venv\Scripts\python.exe scripts\abstention.py`
-- Data audit: `.venv\Scripts\python.exe scripts\data_audit.py`
 - Attention examples: `.venv\Scripts\python.exe scripts\attention_examples.py`
 - Demo: `.venv\Scripts\python.exe scripts\app.py`
 

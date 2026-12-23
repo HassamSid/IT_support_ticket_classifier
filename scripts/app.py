@@ -1,16 +1,20 @@
-"""Small Gradio demo for the attention ticket classifier.
+"""Small Gradio demo for the ticket classifiers.
 
 Paste a ticket and the app shows:
     - predicted category and confidence
     - top-3 class probabilities
     - an abstention banner when confidence is below the threshold
-    - token-level attention weights over the ticket text
+    - token-level attention weights over the ticket text (neural models)
+
+Use the model dropdown to choose which trained model scores the ticket:
+    full, no_blocks, one_layer, mean_pooling, tfidf_logreg, tfidf_linearsvc
 
 Run:
     python scripts/app.py
-    python scripts/app.py --checkpoint models/kaggle_topic_attention.pt --device cpu
+    python scripts/app.py --model one_layer
+    python scripts/app.py --model full --checkpoint models/kaggle_topic_attention.pt --device cpu
 
-Research demo only: the model was trained on preprocessed Kaggle tickets with
+Research demo only: the models were trained on preprocessed Kaggle tickets with
 eight categories. On real tickets from a different helpdesk the accuracy is
 much lower; see reports/zenodo_transfer.md and reports/abstention.md.
 """
@@ -23,15 +27,22 @@ from functools import lru_cache
 from pathlib import Path
 
 import gradio as gr
+import joblib
 import numpy as np
 import torch
 
 from evaluate import load_model
-from train import DEFAULT_SAVE_PATH, PROJECT_ROOT, encode, resolve_device, tokenize
+from model_utils import MODEL_ORDER, MODEL_SPECS
+from train import encode, resolve_device, tokenize
 
-DEFAULT_CHECKPOINT = DEFAULT_SAVE_PATH
+DEFAULT_MODEL = "full"
 DEFAULT_THRESHOLD = 0.70
 TOP_K = 3
+ATTENTION_LABEL = "Attention over tokens"
+
+MODEL_CHOICES = [
+    (MODEL_SPECS[key]["display_name"], key) for key in MODEL_ORDER
+]
 
 EXAMPLES = [
     ["outlook won t open error 0x8004010f after update, I need a password reset and access to the shared mailbox"],
@@ -44,30 +55,76 @@ EXAMPLES = [
 TOKEN_LABELS = ["low", "medium", "high"]
 TOKEN_COLORS = {"low": "#f3f4f6", "medium": "#bfdbfe", "high": "#60a5fa"}
 
+EMPTY_STATUS = "### Waiting for a ticket\nPaste some ticket text and press **Classify**."
+EMPTY_DETAILS = "_No input._"
+NO_TOKENS_STATUS = "### Cannot classify\nNo word tokens were found in the input."
+NO_TOKENS_DETAILS = "_The text contains no alphanumeric tokens._"
 
-class Predictor:
-    """Loads a checkpoint once and serves class probabilities + attention weights."""
 
-    def __init__(self, checkpoint_path: Path = DEFAULT_CHECKPOINT, device_name: str = "auto") -> None:
+def default_model_key() -> str:
+    key = os.environ.get("TICKET_MODEL_NAME", DEFAULT_MODEL)
+    return key if key in MODEL_SPECS else DEFAULT_MODEL
+
+
+def model_path(model_key: str) -> Path:
+    override = os.environ.get("TICKET_MODEL_CHECKPOINT")
+    if override and model_key == default_model_key():
+        return Path(override)
+    return Path(MODEL_SPECS[model_key]["save_path"])
+
+
+def token_view_label(model_key: str) -> str:
+    spec = MODEL_SPECS[model_key]
+    if spec["family"] == "tfidf":
+        return "Tokens (no attention for TF-IDF)"
+    if spec.get("pooling") == "mean":
+        return "Token weights (uniform mean pooling)"
+    return ATTENTION_LABEL
+
+
+def abstention_status(predicted_class: str, confidence: float, threshold: float) -> str:
+    if confidence >= threshold:
+        return (
+            f"### Auto-route: **{predicted_class}**\n"
+            f"Confidence **{confidence:.1%}** is at or above the {threshold:.0%} threshold."
+        )
+    return (
+        "### Needs human triage (abstained)\n"
+        f"Suggested category: **{predicted_class}** at **{confidence:.1%}** confidence, "
+        f"below the {threshold:.0%} threshold. Route this ticket to a person instead of auto-routing."
+    )
+
+
+class NeuralPredictor:
+    """Loads a neural checkpoint once and serves class probabilities + attention weights."""
+
+    def __init__(self, model_key: str, checkpoint_path: Path, device_name: str = "auto") -> None:
+        self.model_key = model_key
+        self.display_name = MODEL_SPECS[model_key]["display_name"]
         self.checkpoint_path = Path(checkpoint_path)
+        self.path = self.checkpoint_path
+        if not self.checkpoint_path.exists():
+            raise FileNotFoundError(
+                f"Checkpoint not found: {self.checkpoint_path}. "
+                f"Train it with `python scripts/{MODEL_SPECS[model_key]['script']}`."
+            )
         self.device = resolve_device(device_name)
         self.model, self.config, self.checkpoint = load_model(self.checkpoint_path, self.device)
         self.vocab: dict[str, int] = self.config["vocab"]
         self.classes: list[str] = self.config["classes"]
         self.max_len: int = self.config["max_len"]
+        self.pooling: str = self.config.get("pooling", "attention")
 
     @torch.no_grad()
     def predict(self, text: str, threshold: float = DEFAULT_THRESHOLD, top_k: int = TOP_K):
         cleaned = (text or "").strip()
         if not cleaned:
-            empty_status = "### Waiting for a ticket\nPaste some ticket text and press **Classify**."
-            return {}, [], empty_status, "_No input._"
+            return {}, [], EMPTY_STATUS, EMPTY_DETAILS
 
         all_tokens = tokenize(cleaned)
         tokens = all_tokens[: self.max_len]
         if not tokens:
-            no_tokens_status = "### Cannot classify\nNo word tokens were found in the input."
-            return {}, [], no_tokens_status, "_The text contains no alphanumeric tokens._"
+            return {}, [], NO_TOKENS_STATUS, NO_TOKENS_DETAILS
 
         input_ids = torch.tensor(
             [encode(cleaned, self.vocab, self.max_len)], dtype=torch.long, device=self.device
@@ -94,61 +151,164 @@ class Predictor:
                 label = "low"
             highlighted.append((token, label))
 
-        if confidence >= threshold:
-            status = (
-                f"### Auto-route: **{predicted_class}**\n"
-                f"Confidence **{confidence:.1%}** is at or above the {threshold:.0%} threshold."
-            )
-        else:
-            status = (
-                f"### Needs human triage (abstained)\n"
-                f"Suggested category: **{predicted_class}** at **{confidence:.1%}** confidence, "
-                f"below the {threshold:.0%} threshold. Route this ticket to a person instead of auto-routing."
-            )
+        status = abstention_status(predicted_class, confidence, threshold)
 
-        top_indices = np.argsort(-weights)[:8]
-        top_text = ", ".join(f"`{tokens[int(i)]}` ({weights[int(i)]:.3f})" for i in top_indices)
-        unseen = sum(1 for token in all_tokens if token not in self.vocab)
+        seen_share = sum(token in self.vocab for token in all_tokens)
+        unseen = len(all_tokens) - seen_share
         oov_share = unseen / max(len(all_tokens), 1)
         details = [
-            f"**Top attended tokens:** {top_text}",
+            f"**Model:** {self.display_name} (`{self.model_key}`)",
             f"**Unseen tokens (OOV):** {oov_share:.1%} ({unseen}/{len(all_tokens)}). "
             "High OOV means many words have no learned embedding (likely outside the training distribution).",
         ]
+        if self.pooling == "mean":
+            details.append(
+                "**Token weights:** mean pooling weights every token equally, so no token is highlighted "
+                "above the others (all tokens are shown as `low`)."
+            )
+        else:
+            top_indices = np.argsort(-weights)[:8]
+            top_text = ", ".join(f"`{tokens[int(i)]}` ({weights[int(i)]:.3f})" for i in top_indices)
+            details.append(f"**Top attended tokens:** {top_text}")
+            details.append(
+                "**Token shading:** high = weight >= 3x uniform, medium = weight >= 1.3x uniform. "
+                "Attention weights sum to 1 over the tokens."
+            )
         if len(all_tokens) > self.max_len:
             details.append(f"**Truncated:** input had {len(all_tokens)} tokens; only the first {self.max_len} were used.")
-        details.append(
-            "**Token shading:** high = weight >= 3x uniform, medium = weight >= 1.3x uniform. "
-            "Attention weights sum to 1 over the tokens."
-        )
         return top_probabilities, highlighted, status, "\n\n".join(details)
 
 
-@lru_cache(maxsize=1)
-def get_predictor() -> Predictor:
-    checkpoint = Path(os.environ.get("TICKET_MODEL_CHECKPOINT", str(DEFAULT_CHECKPOINT)))
+class TfidfPredictor:
+    """Loads a TF-IDF + linear baseline and serves class probabilities without attention."""
+
+    def __init__(self, model_key: str, artifact_path: Path) -> None:
+        self.model_key = model_key
+        self.display_name = MODEL_SPECS[model_key]["display_name"]
+        self.artifact_path = Path(artifact_path)
+        self.path = self.artifact_path
+        self.device = None
+        if not self.artifact_path.exists():
+            raise FileNotFoundError(
+                f"Model artifact not found: {self.artifact_path}. "
+                f"Train it with `python scripts/{MODEL_SPECS[model_key]['script']}`."
+            )
+        bundle = joblib.load(self.artifact_path)
+        self.vectorizer = bundle["vectorizer"]
+        self.classifier = bundle["classifier"]
+        self.classes: list[str] = list(bundle["classes"])
+        self.vocab: set[str] = set(self.vectorizer.vocabulary_)
+        self.uses_proba = hasattr(self.classifier, "predict_proba")
+
+    def scores_to_probabilities(self, features) -> np.ndarray:
+        if self.uses_proba:
+            probs = np.asarray(self.classifier.predict_proba(features)[0], dtype=float)
+            return probs
+        scores = np.asarray(self.classifier.decision_function(features), dtype=float)
+        if scores.ndim == 2:
+            scores = scores[0]
+        scores = scores - scores.max()
+        exp_scores = np.exp(scores)
+        return exp_scores / exp_scores.sum()
+
+    def predict(self, text: str, threshold: float = DEFAULT_THRESHOLD, top_k: int = TOP_K):
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return {}, [], EMPTY_STATUS, EMPTY_DETAILS
+
+        all_tokens = tokenize(cleaned)
+        if not all_tokens:
+            return {}, [], NO_TOKENS_STATUS, NO_TOKENS_DETAILS
+        highlighted = [(token, "low") for token in all_tokens]
+
+        features = self.vectorizer.transform([cleaned])
+        probs = self.scores_to_probabilities(features)
+        order = np.argsort(-probs)
+        predicted_index = int(order[0])
+        predicted_class = self.classes[predicted_index]
+        confidence = float(probs[predicted_index])
+        top_probabilities = {self.classes[int(i)]: float(probs[int(i)]) for i in order[:top_k]}
+
+        status = abstention_status(predicted_class, confidence, threshold)
+
+        unseen = sum(1 for token in all_tokens if token not in self.vocab)
+        oov_share = unseen / max(len(all_tokens), 1)
+        if self.uses_proba:
+            probability_note = (
+                "**Probability source:** `LogisticRegression.predict_proba` over the 8 classes "
+                "(calibrated on the Kaggle training split)."
+            )
+        else:
+            probability_note = (
+                "**Probability source:** `LinearSVC.decision_function` margins converted with a softmax. "
+                "These are uncalibrated scores, not calibrated probabilities; treat the confidence and "
+                "abstention banner as rough guidance."
+            )
+        details = [
+            f"**Model:** {self.display_name} (`{self.model_key}`)",
+            probability_note,
+            f"**Unseen tokens (OOV):** {oov_share:.1%} ({unseen}/{len(all_tokens)}) of tokens are absent "
+            "from the learned TF-IDF vocabulary.",
+            "**Token attention:** not available for TF-IDF baselines; tokens are shown unweighted.",
+        ]
+        return top_probabilities, highlighted, status, "\n\n".join(details)
+
+
+@lru_cache(maxsize=None)
+def get_predictor(model_key: str | None = None):
+    key = model_key or default_model_key()
+    if key not in MODEL_SPECS:
+        raise ValueError(f"Unknown model: {key!r}. Choose one of: {', '.join(MODEL_ORDER)}")
+    path = model_path(key)
+    spec = MODEL_SPECS[key]
+    if not path.exists():
+        raise FileNotFoundError(
+            f"No saved model for '{key}' at {path}. "
+            f"Train it with `python scripts/{spec['script']}`."
+        )
+    if spec["family"] == "tfidf":
+        return TfidfPredictor(key, path)
     device = os.environ.get("TICKET_MODEL_DEVICE", "auto")
-    return Predictor(checkpoint, device)
+    return NeuralPredictor(key, path, device)
 
 
-def predict(text: str, threshold: float = DEFAULT_THRESHOLD):
+def predict(text: str, threshold: float = DEFAULT_THRESHOLD, model_key: str | None = None):
     """Module-level entry point used by the UI and importable for tests."""
-    return get_predictor().predict(text, threshold)
+    key = model_key or default_model_key()
+    try:
+        predictor = get_predictor(key)
+    except (FileNotFoundError, ValueError) as exc:
+        return {}, [], f"### Model not available\n{exc}", f"_Model `{key}` could not be loaded._"
+    return predictor.predict(text, threshold)
+
+
+def predict_for_ui(text: str, threshold: float, model_key: str):
+    key = model_key or default_model_key()
+    top_probabilities, highlighted, status, details = predict(text, threshold, key)
+    label = token_view_label(key) if key in MODEL_SPECS else ATTENTION_LABEL
+    return top_probabilities, gr.update(value=highlighted, label=label), status, details
 
 
 def build_demo() -> gr.Blocks:
-    with gr.Blocks(title="IT Ticket Router - Attention Classifier") as demo:
+    with gr.Blocks(title="IT Ticket Router") as demo:
         gr.Markdown(
-            "# IT Ticket Router: Attention Classifier\n"
+            "# IT Ticket Router: Ticket Classifiers\n"
             "Paste a support ticket to see the predicted queue, confidence, top-3 alternatives, "
-            "and the tokens the attention pooling layer focused on. Predictions below the confidence "
-            "threshold are flagged for human triage instead of auto-routing.\n\n"
-            "*Research demo: the model is trained on preprocessed Kaggle IT tickets (8 categories). "
+            "and the tokens the attention pooling layer focused on. Pick any of the six trained "
+            "models from the dropdown; the TF-IDF baselines show probabilities only. Predictions "
+            "below the confidence threshold are flagged for human triage instead of auto-routing.\n\n"
+            "*Research demo: the models are trained on preprocessed Kaggle IT tickets (8 categories). "
             "On real tickets from another helpdesk, accuracy drops substantially and confidence is "
             "overconfident; see `reports/zenodo_transfer.md` and `reports/abstention.md`.*"
         )
         with gr.Row():
             with gr.Column(scale=3):
+                model = gr.Dropdown(
+                    choices=MODEL_CHOICES,
+                    value=default_model_key(),
+                    label="Model",
+                    info="Choose which trained model scores the ticket.",
+                )
                 textbox = gr.Textbox(
                     label="Ticket text",
                     placeholder="Describe the issue (subject + description)...",
@@ -169,19 +329,27 @@ def build_demo() -> gr.Blocks:
                 status = gr.Markdown(value="Paste a ticket and press **Classify**.")
                 label = gr.Label(label="Predicted category (top 3)", num_top_classes=TOP_K)
                 highlighted = gr.HighlightedText(
-                    label="Attention over tokens",
+                    label=token_view_label(default_model_key()),
                     color_map=TOKEN_COLORS,
                     show_legend=True,
                     combine_adjacent=True,
                 )
                 details = gr.Markdown()
 
-        inputs = [textbox, threshold]
+        inputs = [textbox, threshold, model]
         outputs = [label, highlighted, status, details]
-        submit.click(predict, inputs=inputs, outputs=outputs)
-        textbox.submit(predict, inputs=inputs, outputs=outputs)
+        submit.click(predict_for_ui, inputs=inputs, outputs=outputs)
+        textbox.submit(predict_for_ui, inputs=inputs, outputs=outputs)
+        model.change(predict_for_ui, inputs=inputs, outputs=outputs)
         clear.click(
-            lambda: ("", DEFAULT_THRESHOLD, {}, [], "Paste a ticket and press **Classify**.", ""),
+            lambda: (
+                "",
+                DEFAULT_THRESHOLD,
+                {},
+                gr.update(value=[], label=token_view_label(default_model_key())),
+                "Paste a ticket and press **Classify**.",
+                "",
+            ),
             outputs=[textbox, threshold, label, highlighted, status, details],
         )
     return demo
@@ -189,7 +357,18 @@ def build_demo() -> gr.Blocks:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--checkpoint", type=Path, default=DEFAULT_CHECKPOINT)
+    parser.add_argument(
+        "--model",
+        choices=MODEL_ORDER,
+        default=DEFAULT_MODEL,
+        help="Model selected initially in the dropdown (default: full).",
+    )
+    parser.add_argument(
+        "--checkpoint",
+        type=Path,
+        default=None,
+        help="Override the checkpoint/artifact path for the initial model.",
+    )
     parser.add_argument("--device", default="auto")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=None)
@@ -199,12 +378,20 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    # Load eagerly so missing checkpoints fail with a clear message before the UI opens.
-    get_predictor.cache_clear()
-    os.environ["TICKET_MODEL_CHECKPOINT"] = str(args.checkpoint)
+    # Load the initial model eagerly so a missing artifact fails clearly before the UI opens.
+    os.environ["TICKET_MODEL_NAME"] = args.model
+    if args.checkpoint is not None:
+        os.environ["TICKET_MODEL_CHECKPOINT"] = str(args.checkpoint)
+    else:
+        os.environ.pop("TICKET_MODEL_CHECKPOINT", None)
     os.environ["TICKET_MODEL_DEVICE"] = args.device
-    predictor = get_predictor()
-    print(f"Loaded checkpoint: {predictor.checkpoint_path} on {predictor.device}")
+    get_predictor.cache_clear()
+    try:
+        predictor = get_predictor(args.model)
+    except FileNotFoundError as exc:
+        raise SystemExit(str(exc)) from exc
+    location = f" on {predictor.device}" if predictor.device else ""
+    print(f"Loaded model '{args.model}' ({predictor.display_name}) from {predictor.path}{location}")
     demo = build_demo()
     demo.launch(server_name=args.host, server_port=args.port, share=args.share)
 

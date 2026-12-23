@@ -9,9 +9,9 @@ at any CSV with a label column and one or more text columns.
 Examples (run from the repository root):
     python scripts/train.py
     python scripts/train.py --epochs 30 --batch-size 128
-    python scripts/train.py --csv dataset/customer_support_tickets.csv \\
-        --target "Ticket Type" --text-cols "Ticket Subject" "Ticket Description" \\
-        --save-path models/customer_support_attention.pt
+    python scripts/train.py --csv dataset/all_tickets_processed_improved_v3.csv \\
+        --target Topic_group --text-cols Document \\
+        --save-path models/kaggle_topic_attention.pt
 
 Model overview:
     token + positional embeddings
@@ -205,7 +205,7 @@ class MeanPooling(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor]:
         mask = attention_mask.unsqueeze(-1).to(x.dtype)
         pooled = (x * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1.0)
-        weights = mask.squeeze(-1) / mask.sum(dim=1, keepdim=True).clamp(min=1.0)
+        weights = (mask / mask.sum(dim=1, keepdim=True).clamp(min=1.0)).squeeze(-1)
         return pooled, weights
 
 
