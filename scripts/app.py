@@ -12,11 +12,11 @@ Use the model dropdown to choose which trained model scores the ticket:
 Run:
     python scripts/app.py
     python scripts/app.py --model one_layer
-    python scripts/app.py --model full --checkpoint models/kaggle_topic_attention.pt --device cpu
+    python scripts/app.py --model full --checkpoint models/it_ticket_triage_attention.pt --device cpu
 
-Research demo only: the models were trained on preprocessed Kaggle tickets with
-eight categories. On real tickets from a different helpdesk the accuracy is
-much lower; see reports/zenodo_transfer.md and reports/abstention.md.
+Research demo only: the models were trained on the IT Ticket Triage dataset
+(eight categories). On real tickets from a different helpdesk the accuracy may
+be much lower; see reports/zenodo_transfer.md and reports/abstention.md.
 """
 
 from __future__ import annotations
@@ -45,11 +45,36 @@ MODEL_CHOICES = [
 ]
 
 EXAMPLES = [
-    ["outlook won t open error 0x8004010f after update, I need a password reset and access to the shared mailbox"],
-    ["printer on the third floor is jammed and the toner is empty, please send a replacement"],
-    ["my shared drive storage folder is full and I cannot save files, need more space on the network drive"],
-    ["new hire onboarding paperwork and payroll question, please contact HR support"],
-    ["purchase request for a new monitor and keyboard, need the invoice and approval"],
+    [
+        "Subject: Email delivery failure\n\n"
+        "Messages sent to the finance distribution list are bouncing back with a "
+        "delivery failure notice. Please check the mailbox permissions and mail flow."
+    ],
+    [
+        "Subject: Printer on the third floor is jammed\n\n"
+        "The printer on the third floor is jammed again and the toner cartridge is "
+        "empty. Please send a replacement cartridge and clear the print queue."
+    ],
+    [
+        "Subject: No network connectivity on our floor\n\n"
+        "Our whole floor lost Wi-Fi connectivity this morning. The network switch "
+        "shows no link lights, and wired connections are down as well."
+    ],
+    [
+        "Subject: Laptop will not boot\n\n"
+        "My laptop is making a clicking noise and will not boot properly. Files "
+        "also take a very long time to open."
+    ],
+    [
+        "Subject: SAP shows a blank white page\n\n"
+        "After installing the latest update, SAP shows a blank white page whenever "
+        "I try to open a purchase order. I need this fixed urgently."
+    ],
+    [
+        "Subject: Account locked for the shared drive\n\n"
+        "I cannot log in to the shared drive because my account is locked after too "
+        "many failed attempts. Please unlock my account and restore my access."
+    ],
 ]
 
 TOKEN_LABELS = ["low", "medium", "high"]
@@ -235,8 +260,8 @@ class TfidfPredictor:
         oov_share = unseen / max(len(all_tokens), 1)
         if self.uses_proba:
             probability_note = (
-                "**Probability source:** `LogisticRegression.predict_proba` over the 8 classes "
-                "(calibrated on the Kaggle training split)."
+                f"**Probability source:** `LogisticRegression.predict_proba` over the {len(self.classes)} classes "
+                "(trained on the IT Ticket Triage training split)."
             )
         else:
             probability_note = (
@@ -293,12 +318,12 @@ def build_demo() -> gr.Blocks:
     with gr.Blocks(title="IT Ticket Router") as demo:
         gr.Markdown(
             "# IT Ticket Router: Ticket Classifiers\n"
-            "Paste a support ticket to see the predicted queue, confidence, top-3 alternatives, "
+            "Paste a support ticket to see the predicted category, confidence, top-3 alternatives, "
             "and the tokens the attention pooling layer focused on. Pick any of the six trained "
             "models from the dropdown; the TF-IDF baselines show probabilities only. Predictions "
             "below the confidence threshold are flagged for human triage instead of auto-routing.\n\n"
-            "*Research demo: the models are trained on preprocessed Kaggle IT tickets (8 categories). "
-            "On real tickets from another helpdesk, accuracy drops substantially and confidence is "
+            "*Research demo: the models are trained on the IT Ticket Triage dataset (8 categories). "
+            "On real tickets from another helpdesk, accuracy can drop and confidence can be "
             "overconfident; see `reports/zenodo_transfer.md` and `reports/abstention.md`.*"
         )
         with gr.Row():

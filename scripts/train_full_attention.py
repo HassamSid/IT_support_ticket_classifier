@@ -7,6 +7,7 @@ per-class scores, a confusion matrix CSV, and a confusion-matrix figure.
 Examples (run from the repository root):
     python scripts/train_full_attention.py
     python scripts/train_full_attention.py --epochs 30 --device cuda
+    python scripts/train_full_attention.py --csv dataset/it_ticket_triage.csv
 """
 
 from __future__ import annotations

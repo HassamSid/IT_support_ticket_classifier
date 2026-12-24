@@ -9,9 +9,10 @@ The proposed models each have a standalone training script under ``scripts/``:
     train_tfidf_logreg.py     tfidf_logreg  TF-IDF (1-2 grams) + LogisticRegression
     train_tfidf_linearsvc.py  tfidf_linearsvc  TF-IDF (1-2 grams) + LinearSVC
 
-This script invokes those scripts on the same stratified 70 / 15 / 15 split
-(seed 42), reuses existing result artifacts unless ``--force-retrain`` is
-passed, then builds comparison tables and figures.
+This script invokes those scripts on the same IT Ticket Triage split (the
+dataset's official template-disjoint train / validation / test split), reuses
+existing result artifacts unless ``--force-retrain`` is passed, then builds
+comparison tables and figures.
 
 Outputs:
     reports/ablation.md
@@ -62,7 +63,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="Kaggle dataset CSV")
+    parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="IT Ticket Triage dataset CSV")
     parser.add_argument("--epochs", type=int, default=20, help="Max epochs for neural scripts")
     parser.add_argument("--device", default="auto", help="Device passed to neural scripts")
     parser.add_argument("--seed", type=int, default=42)
@@ -155,6 +156,7 @@ def build_rows(results_dir: Path) -> list[dict[str, Any]]:
                 "n_params": result.get("n_params"),
                 "best_epoch": result.get("best_epoch"),
                 "val_macro_f1": result.get("val_macro_f1"),
+                "n_test": result.get("n_test"),
                 "test_accuracy": result["accuracy"],
                 "test_macro_precision": result["macro_precision"],
                 "test_macro_recall": result["macro_recall"],
@@ -174,14 +176,16 @@ def write_report(rows: list[dict[str, Any]], args: argparse.Namespace) -> None:
     classical = df[df["family"] != "neural"].copy()
     full_f1 = float(df.loc[df["variant"] == "full", "test_macro_f1"].iloc[0])
     full_acc = float(df.loc[df["variant"] == "full", "test_accuracy"].iloc[0])
+    n_test_values = df["n_test"].dropna()
+    n_test = int(n_test_values.iloc[0]) if not n_test_values.empty else 0
 
     lines: list[str] = []
     lines.append("# Ablation study and baselines")
     lines.append("")
     lines.append(
-        "All proposed models use the same stratified 70 / 15 / 15 split of the "
-        f"Kaggle dataset (seed {args.seed}) and are scored once on the "
-        "7,176-row test split. Every model has its own standalone training script "
+        "All proposed models use the same IT Ticket Triage split (official "
+        "template-disjoint train / validation / test split) and are scored once on the "
+        f"{n_test:,}-row test split. Every model has its own standalone training script "
         "under `scripts/`; this report is produced by running them through "
         "`scripts/ablation.py` and comparing the saved result artifacts."
     )
@@ -319,7 +323,7 @@ def write_report(rows: list[dict[str, Any]], args: argparse.Namespace) -> None:
     lines.append("")
 
     args.report_path.parent.mkdir(parents=True, exist_ok=True)
-    args.report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    args.report_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> None:

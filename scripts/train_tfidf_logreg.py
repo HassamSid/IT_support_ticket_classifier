@@ -1,7 +1,8 @@
 """Train the TF-IDF + LogisticRegression baseline.
 
 Uses word 1-2 gram TF-IDF features (min_df=2, up to 100,000 features) and a
-linear LogisticRegression classifier on the same stratified split as train.py.
+linear LogisticRegression classifier on the same split as train.py (the
+dataset split column when present, otherwise a stratified split).
 
 Examples (run from the repository root):
     python scripts/train_tfidf_logreg.py
@@ -31,7 +32,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_baseline_args(MODEL_KEY, argv)
     save_path = Path(args.save_path)
     train_texts, test_texts, train_labels, test_labels, classes = load_supervised_split(
-        args.csv, args.target, args.text_cols, args.seed
+        args.csv, args.target, args.text_cols, args.seed, args.split_col
     )
 
     seconds: float | None = None

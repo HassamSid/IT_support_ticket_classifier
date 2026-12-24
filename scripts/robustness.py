@@ -1,7 +1,8 @@
-"""Robustness / stress test of the trained ticket classifier on the Kaggle test split.
+"""Robustness / stress test of the trained ticket classifier on the IT Ticket Triage test split.
 
-Reconstructs the exact 7,176-row test split used by ``train.py`` (seed 42) and
-re-evaluates the main checkpoint under deterministic input perturbations:
+Reconstructs the same test split used by ``train.py`` (the dataset's official
+``split`` column when present) and re-evaluates the main checkpoint under
+deterministic input perturbations:
 
     clean            unmodified test tickets
     typos_15pct      one random character edit on ~15% of tokens
@@ -17,7 +18,7 @@ Outputs:
 
 Examples:
     python scripts/robustness.py
-    python scripts/robustness.py --checkpoint models/kaggle_topic_attention.pt
+    python scripts/robustness.py --checkpoint models/it_ticket_triage_attention.pt
 """
 
 from __future__ import annotations
@@ -34,12 +35,13 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import accuracy_score, f1_score
 
-from evaluate import load_model, predict_proba
+from evaluate import display_path, load_model, predict_proba
 from train import (
     DEFAULT_CSV,
     DEFAULT_SAVE_PATH,
+    DEFAULT_SPLIT_COL,
     PROJECT_ROOT,
-    build_text,
+    load_training_frame,
     resolve_device,
     split_data,
     tokenize,
@@ -52,7 +54,7 @@ DEFAULT_FIGURE_PATH = PROJECT_ROOT / "reports" / "figures" / "robustness.png"
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="Kaggle dataset CSV")
+    parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="IT Ticket Triage dataset CSV")
     parser.add_argument("--checkpoint", type=Path, default=DEFAULT_SAVE_PATH)
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--device", default="auto")
@@ -132,14 +134,25 @@ def main() -> None:
     max_len: int = config["max_len"]
     classes: list[str] = config["classes"]
 
-    df = pd.read_csv(args.csv)
-    df = df.dropna(subset=["Topic_group"]).reset_index(drop=True)
-    df["Topic_group"] = df["Topic_group"].astype(str)
-    texts = build_text(df, ["Document"])
+    target_col = config["target_col"]
+    df, texts, _labels, _classes, split_values = load_training_frame(
+        args.csv,
+        target_col,
+        config["text_cols"],
+        config.get("split_col", DEFAULT_SPLIT_COL),
+    )
     class_to_idx = {name: i for i, name in enumerate(classes)}
-    labels = df["Topic_group"].map(class_to_idx).to_numpy(dtype=np.int64)
+    labels = df[target_col].map(class_to_idx)
+    if labels.isna().any():
+        unknown = sorted(df.loc[labels.isna(), target_col].unique().tolist())
+        raise SystemExit(f"Found labels not seen in checkpoint classes: {unknown}")
     _train_texts, _val_texts, test_texts, _train_labels, _val_labels, test_labels = split_data(
-        texts, labels, 0.15, 0.15, args.seed
+        texts, labels.to_numpy(dtype=np.int64), 0.15, 0.15, args.seed, splits=split_values
+    )
+    split_source = (
+        "official dataset split"
+        if split_values is not None
+        else f"stratified 70/15/15 split, seed {args.seed}"
     )
     raw_texts = test_texts.tolist()
     label_range = list(range(len(classes)))
@@ -206,7 +219,7 @@ def main() -> None:
     ax.set_xticklabels(labels_pretty)
     ax.set_ylim(0, 1.0)
     ax.set_ylabel("Score")
-    ax.set_title("Robustness to input perturbations (Kaggle test split, n = 7,176)")
+    ax.set_title(f"Robustness to input perturbations (IT Ticket Triage test split, n = {len(raw_texts):,})")
     ax.grid(axis="y", alpha=0.3)
     ax.legend(frameon=False, loc="upper right")
     fig.tight_layout()
@@ -225,8 +238,8 @@ def main() -> None:
     lines: list[str] = []
     lines.append("# Robustness to input perturbations")
     lines.append("")
-    lines.append(f"- Checkpoint: `{args.checkpoint}`")
-    lines.append(f"- Test split: {len(raw_texts):,} Kaggle test tickets (stratified 70/15/15 split, seed {args.seed})")
+    lines.append(f"- Checkpoint: `{display_path(args.checkpoint)}`")
+    lines.append(f"- Test split: {len(raw_texts):,} IT Ticket Triage test tickets ({split_source})")
     lines.append(f"- Device: `{device}`")
     lines.append("- Perturbations are applied to the raw text before tokenization; each condition uses a")
     lines.append("  fresh `numpy.random.default_rng(42)` stream so results are deterministic.")
@@ -263,19 +276,24 @@ def main() -> None:
     lines.append(
         f"- **Character typos (15% of tokens):** accuracy {typo_row['accuracy']:.3f} "
         f"(drop of {typo_row['accuracy_drop']:.3f}), macro F1 {typo_row['macro_f1']:.3f} "
-        f"(drop of {typo_row['macro_f1_drop']:.3f}). Character-level noise is the mildest perturbation, "
-        "which is expected for a word-vocabulary model: corrupted tokens mostly become `<unk>` "
-        "rather than changing the tokens that remain."
+        f"(drop of {typo_row['macro_f1_drop']:.3f}). Corrupted tokens often become `<unk>` "
+        "in the word-level vocabulary, so typos add noise without changing the remaining tokens."
     )
     lines.append(
         f"- **Word dropout 20%:** accuracy {dropout20_row['accuracy']:.3f} "
         f"(drop of {dropout20_row['accuracy_drop']:.3f}), macro F1 {dropout20_row['macro_f1']:.3f}. "
         "Dropping tokens removes routing evidence; the model is sensitive to missing keywords."
     )
+    truncate_note = (
+        "Cutting tickets to their first half removes part of the body and lowers accuracy."
+        if truncate_row["accuracy_drop"] > 0
+        else "Cutting tickets to their first half did not hurt accuracy; many tickets are short, "
+        "and the subject plus early body tokens carry most of the routing signal."
+    )
     lines.append(
         f"- **Truncation to the first half:** accuracy {truncate_row['accuracy']:.3f} "
         f"(drop of {truncate_row['accuracy_drop']:.3f}), macro F1 {truncate_row['macro_f1']:.3f}. "
-        "On long tickets, the informative keywords are not always at the start."
+        + truncate_note
     )
     lines.append(
         f"- **Word shuffling:** accuracy {shuffle_row['accuracy']:.3f} "
@@ -288,8 +306,11 @@ def main() -> None:
         f"drop of {worst_row['accuracy_drop']:.3f}); largest prediction churn: "
         f"`{worst_change_row['condition']}` ({worst_change_row['prediction_change_rate']:.1%})."
     )
-    lines.append("- Mean confidence stays relatively high under every perturbation, the same")
-    lines.append("  overconfidence pattern examined in `abstention.py`.")
+    lines.append(
+        f"- Mean confidence stays between {results['mean_confidence'].min():.3f} and "
+        f"{results['mean_confidence'].max():.3f} across all conditions, the same "
+        "high-confidence pattern examined in `abstention.py`."
+    )
     lines.append("- Caveat: these perturbations are synthetic and uniform; real tickets have")
     lines.append("  non-uniform noise (domain jargon, non-English text, copy-pasted headers).")
     lines.append("")
@@ -301,7 +322,7 @@ def main() -> None:
     lines.append("")
 
     args.report_path.parent.mkdir(parents=True, exist_ok=True)
-    args.report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    args.report_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
     print(f"\nReport saved to: {args.report_path}")
     print(f"Results CSV saved to: {args.results_csv}")
     print(f"Figure saved to: {args.figure_path}")

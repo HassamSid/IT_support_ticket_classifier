@@ -1,9 +1,9 @@
-,Access,Administrative rights,HR Support,Hardware,Internal Project,Miscellaneous,Purchase,Storage
-Access,916,2,38,49,3,49,1,11
-Administrative rights,4,193,2,53,1,8,2,1
-HR Support,14,3,1425,96,12,67,4,17
-Hardware,47,28,102,1726,13,97,13,16
-Internal Project,2,1,16,10,280,9,0,0
-Miscellaneous,19,4,44,59,9,914,3,7
-Purchase,1,1,3,29,1,7,327,1
-Storage,1,1,14,21,0,5,0,374
+,Access/Accounts,Email,Hardware,Network,Other,Printer,Security,Software
+Access/Accounts,70,0,0,0,0,24,0,0
+Email,0,39,0,0,0,0,0,0
+Hardware,12,0,39,0,0,0,0,0
+Network,0,0,1,58,0,0,0,0
+Other,0,18,0,0,10,0,0,0
+Printer,0,0,0,0,0,29,0,0
+Security,0,0,0,0,0,0,33,0
+Software,0,0,0,0,0,0,0,71

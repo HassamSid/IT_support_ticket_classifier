@@ -1,17 +1,20 @@
 """Train a PyTorch attention-based ticket classifier.
 
-Default task: predict ``Topic_group`` from ``Document`` in the Kaggle IT Service
-Ticket Classification dataset (``dataset/all_tickets_processed_improved_v3.csv``).
+Default task: predict ``category`` from ``subject`` + ``body`` in the IT Ticket
+Triage dataset (``dataset/it_ticket_triage.csv``). The dataset ships official
+template-disjoint train / validation / test splits in the ``split`` column.
 
-The script is dataset-agnostic; point ``--csv``, ``--target`` and ``--text-cols``
-at any CSV with a label column and one or more text columns.
+The script is dataset-agnostic; point ``--csv``, ``--target``, ``--text-cols``
+and optionally ``--split-col`` at any CSV with a label column, one or more text
+columns, and optionally a split column. Without a split column it falls back to
+a stratified 70 / 15 / 15 split.
 
 Examples (run from the repository root):
     python scripts/train.py
     python scripts/train.py --epochs 30 --batch-size 128
-    python scripts/train.py --csv dataset/all_tickets_processed_improved_v3.csv \\
-        --target Topic_group --text-cols Document \\
-        --save-path models/kaggle_topic_attention.pt
+    python scripts/train.py --csv dataset/it_ticket_triage.csv \\
+        --target category --text-cols subject body \\
+        --save-path models/it_ticket_triage_attention.pt
 
 Model overview:
     token + positional embeddings
@@ -45,8 +48,21 @@ from torch.utils.data import DataLoader, Dataset
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = SCRIPTS_DIR.parent
-DEFAULT_CSV = PROJECT_ROOT / "dataset" / "all_tickets_processed_improved_v3.csv"
-DEFAULT_SAVE_PATH = PROJECT_ROOT / "models" / "kaggle_topic_attention.pt"
+DEFAULT_CSV = PROJECT_ROOT / "dataset" / "it_ticket_triage.csv"
+DEFAULT_SAVE_PATH = PROJECT_ROOT / "models" / "it_ticket_triage_attention.pt"
+DEFAULT_TARGET = "category"
+DEFAULT_TEXT_COLS = ["subject", "body"]
+DEFAULT_SPLIT_COL = "split"
+SPLIT_ALIASES = {
+    "train": "train",
+    "training": "train",
+    "validation": "validation",
+    "valid": "validation",
+    "val": "validation",
+    "dev": "validation",
+    "test": "test",
+    "testing": "test",
+}
 
 PAD_TOKEN = "<pad>"
 UNK_TOKEN = "<unk>"
@@ -335,12 +351,17 @@ def evaluate(
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="Path to the CSV dataset")
-    parser.add_argument("--target", default="Topic_group", help="Name of the label column")
+    parser.add_argument("--target", default=DEFAULT_TARGET, help="Name of the label column")
     parser.add_argument(
         "--text-cols",
         nargs="+",
-        default=["Document"],
+        default=DEFAULT_TEXT_COLS,
         help="Column(s) concatenated to form the model input text",
+    )
+    parser.add_argument(
+        "--split-col",
+        default=DEFAULT_SPLIT_COL,
+        help="Optional split column with train/validation/test values; falls back to stratified split when absent",
     )
     parser.add_argument("--save-path", type=Path, default=DEFAULT_SAVE_PATH, help="Where to save the best checkpoint")
 
@@ -383,14 +404,46 @@ def resolve_device(name: str) -> torch.device:
     return torch.device(name)
 
 
+def normalize_splits(values: pd.Series) -> pd.Series:
+    """Map common split names to train / validation / test."""
+    normalized = values.astype(str).str.strip().str.lower().map(SPLIT_ALIASES)
+    if normalized.isna().any():
+        unknown = sorted(values[normalized.isna()].astype(str).unique().tolist())
+        raise SystemExit(f"Unknown split value(s): {unknown}")
+    missing = sorted({"train", "validation", "test"} - set(normalized.unique()))
+    if missing:
+        raise SystemExit(f"Split column is missing required split(s): {missing}")
+    return normalized
+
+
 def split_data(
     texts: pd.Series,
     labels: np.ndarray,
     val_size: float = 0.15,
     test_size: float = 0.15,
     seed: int = 42,
+    splits: pd.Series | None = None,
 ) -> tuple[pd.Series, pd.Series, pd.Series, np.ndarray, np.ndarray, np.ndarray]:
-    """Stratified train / validation / test split shared with the analysis scripts."""
+    """Use the dataset's split column when supplied, else stratified 70 / 15 / 15."""
+    labels = np.asarray(labels)
+    if splits is not None:
+        texts_reset = texts.reset_index(drop=True)
+        split_values = normalize_splits(pd.Series(splits).reset_index(drop=True))
+        if len(split_values) != len(texts_reset):
+            raise SystemExit("Split column length does not match dataset rows")
+        split_array = split_values.to_numpy()
+        train_mask = split_array == "train"
+        val_mask = split_array == "validation"
+        test_mask = split_array == "test"
+        return (
+            texts_reset[train_mask],
+            texts_reset[val_mask],
+            texts_reset[test_mask],
+            labels[train_mask],
+            labels[val_mask],
+            labels[test_mask],
+        )
+
     train_texts, rest_texts, train_labels, rest_labels = train_test_split(
         texts, labels, test_size=val_size + test_size, random_state=seed, stratify=labels
     )
@@ -399,6 +452,36 @@ def split_data(
         rest_texts, rest_labels, test_size=val_fraction, random_state=seed, stratify=rest_labels
     )
     return train_texts, val_texts, test_texts, train_labels, val_labels, test_labels
+
+
+def load_training_frame(
+    csv_path: Path,
+    target: str = DEFAULT_TARGET,
+    text_cols: list[str] | None = None,
+    split_col: str | None = DEFAULT_SPLIT_COL,
+) -> tuple[pd.DataFrame, pd.Series, np.ndarray, list[str], pd.Series | None]:
+    """Load a CSV, build model text, encode labels, and return the optional splits."""
+    text_cols = list(DEFAULT_TEXT_COLS if text_cols is None else text_cols)
+    if not Path(csv_path).exists():
+        raise SystemExit(f"Dataset not found: {csv_path}")
+    df = pd.read_csv(csv_path)
+    if target not in df.columns:
+        raise SystemExit(
+            f"Target column '{target}' not found. Available columns: {list(df.columns)}"
+        )
+    missing_text = [column for column in text_cols if column not in df.columns]
+    if missing_text:
+        raise SystemExit(
+            f"Text column(s) {missing_text} not found. Available columns: {list(df.columns)}"
+        )
+    df = df.dropna(subset=[target]).reset_index(drop=True)
+    df[target] = df[target].astype(str)
+    texts = build_text(df, text_cols)
+    classes = sorted(df[target].unique())
+    class_to_idx = {name: i for i, name in enumerate(classes)}
+    labels = df[target].map(class_to_idx).to_numpy(dtype=np.int64)
+    split_values = df[split_col] if split_col and split_col in df.columns else None
+    return df, texts, labels, classes, split_values
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -411,19 +494,20 @@ def main(argv: list[str] | None = None) -> None:
     if not 0 < args.val_size < 1 or not 0 < args.test_size < 1 or args.val_size + args.test_size >= 1:
         raise SystemExit("--val-size and --test-size must be in (0, 1) and sum to less than 1")
 
-    df = pd.read_csv(args.csv)
-    if args.target not in df.columns:
-        raise SystemExit(f"Target column '{args.target}' not found. Available columns: {list(df.columns)}")
-    df = df.dropna(subset=[args.target]).reset_index(drop=True)
-    df[args.target] = df[args.target].astype(str)
-
-    texts = build_text(df, args.text_cols)
-    classes = sorted(df[args.target].unique())
-    class_to_idx = {name: i for i, name in enumerate(classes)}
-    labels = df[args.target].map(class_to_idx).to_numpy(dtype=np.int64)
+    df, texts, labels, classes, split_values = load_training_frame(
+        args.csv, args.target, args.text_cols, args.split_col
+    )
+    if split_values is not None:
+        split_source = f"dataset split column '{args.split_col}'"
+    else:
+        split_source = (
+            f"stratified {int((1 - args.val_size - args.test_size) * 100)} / "
+            f"{int(args.val_size * 100)} / {int(args.test_size * 100)} "
+            f"split (seed {args.seed})"
+        )
 
     train_texts, val_texts, test_texts, train_labels, val_labels, test_labels = split_data(
-        texts, labels, args.val_size, args.test_size, args.seed
+        texts, labels, args.val_size, args.test_size, args.seed, splits=split_values
     )
 
     vocab = build_vocab(train_texts, args.min_freq, args.max_vocab)
@@ -443,6 +527,7 @@ def main(argv: list[str] | None = None) -> None:
 
     token_counts = texts.map(lambda t: len(tokenize(t)))
     print(f"Dataset      : {args.csv}")
+    print(f"Split source : {split_source}")
     print(f"Rows         : {len(df)}  (train {len(train_texts)} / val {len(val_texts)} / test {len(test_texts)})")
     print(f"Input text   : {' + '.join(args.text_cols)}")
     print(f"Target       : {args.target} -> {len(classes)} classes: {classes}")
@@ -521,6 +606,7 @@ def main(argv: list[str] | None = None) -> None:
                         "classes": classes,
                         "text_cols": list(args.text_cols),
                         "target_col": args.target,
+                        "split_col": args.split_col,
                         "max_len": args.max_len,
                         "emb_dim": args.emb_dim,
                         "num_heads": args.num_heads,

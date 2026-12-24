@@ -1,6 +1,6 @@
 """External evaluation of a trained ticket classifier on real helpdesk tickets.
 
-Loads a checkpoint produced by ``train.py`` (by default the Kaggle-trained
+Loads a checkpoint produced by ``train.py`` (by default the IT Ticket Triage
 attention model) and evaluates it on the Zenodo "Classification of IT Support
 Tickets" test split: 657 genuine, manually labelled tickets from a different
 company. Nothing is trained here.
@@ -15,7 +15,7 @@ Outputs:
 
 Examples:
     python scripts/evaluate.py
-    python scripts/evaluate.py --checkpoint models/kaggle_topic_attention.pt
+    python scripts/evaluate.py --checkpoint models/it_ticket_triage_attention.pt
 """
 
 from __future__ import annotations
@@ -32,21 +32,21 @@ from sklearn.metrics import accuracy_score, classification_report, f1_score
 
 from train import PROJECT_ROOT, TicketAttentionClassifier, encode, resolve_device, tokenize
 
-DEFAULT_CHECKPOINT = PROJECT_ROOT / "models" / "kaggle_topic_attention.pt"
+DEFAULT_CHECKPOINT = PROJECT_ROOT / "models" / "it_ticket_triage_attention.pt"
 DEFAULT_DATA_DIR = PROJECT_ROOT / "dataset"
 DEFAULT_REPORT_PATH = PROJECT_ROOT / "reports" / "zenodo_transfer.md"
 DEFAULT_PREDICTIONS_PATH = PROJECT_ROOT / "reports" / "zenodo_predictions.csv"
 
 # Manual mapping from each Zenodo queue to the closest class predicted by the
-# Kaggle-trained model. Every Zenodo queue maps to exactly one model class.
-ZENODO_TO_KAGGLE = {
-    "Active Directory": "Access",
+# IT Ticket Triage-trained model. Every Zenodo queue maps to exactly one model class.
+ZENODO_TO_MODEL = {
+    "Active Directory": "Access/Accounts",
     "Computer-Services": "Hardware",
     "EOL": "Hardware",
-    "Fileservice": "Storage",
-    "O365": "Miscellaneous",
-    "Software": "Administrative rights",
-    "Support general": "Miscellaneous",
+    "Fileservice": "Access/Accounts",
+    "O365": "Email",
+    "Software": "Software",
+    "Support general": "Other",
 }
 
 
@@ -166,12 +166,12 @@ def main() -> None:
     df = x_test.merge(y_test, on="id", how="inner")
     df["text"] = df["text"].fillna("").astype(str)
     df["category_truth"] = df["category_truth"].astype(str).str.strip()
-    df["true_label"] = df["category_truth"].map(ZENODO_TO_KAGGLE)
+    df["true_label"] = df["category_truth"].map(ZENODO_TO_MODEL)
 
     unmapped = df[df["true_label"].isna()]
     if not unmapped.empty:
         raise SystemExit(
-            "Zenodo queues missing from ZENODO_TO_KAGGLE: "
+            "Zenodo queues missing from ZENODO_TO_MODEL: "
             f"{sorted(unmapped['category_truth'].unique().tolist())}"
         )
 
@@ -180,7 +180,7 @@ def main() -> None:
     df["pred_label"] = [classes[i] for i in pred_indices]
     df["confidence"] = probs.max(axis=1)
 
-    target_labels = [name for name in classes if name in set(ZENODO_TO_KAGGLE.values())]
+    target_labels = [name for name in classes if name in set(ZENODO_TO_MODEL.values())]
     y_true = df["true_label"].tolist()
     y_pred = df["pred_label"].tolist()
 
@@ -213,7 +213,7 @@ def main() -> None:
         queue_rows.append(
             {
                 "queue": queue,
-                "mapped": ZENODO_TO_KAGGLE[queue],
+                "mapped": ZENODO_TO_MODEL[queue],
                 "tickets": len(group),
                 "accuracy": float((group["true_label"] == group["pred_label"]).mean()),
             }
@@ -228,7 +228,7 @@ def main() -> None:
         print(message)
         lines.append(message)
 
-    log("# External evaluation: Kaggle-trained model on real Zenodo tickets")
+    log("# External evaluation: IT Ticket Triage model on real Zenodo tickets")
     log()
     log(f"- Checkpoint: `{display_path(args.checkpoint)}`")
     log(f"- Zenodo test split: `{display_path(args.data_dir / 'X_test.csv')}` / `y_test.csv`")
@@ -241,7 +241,7 @@ def main() -> None:
         )
     if test_metrics:
         log(
-            f"- In-domain Kaggle test: accuracy {test_metrics.get('accuracy', float('nan')):.3f}, "
+            f"- In-domain IT Ticket Triage test: accuracy {test_metrics.get('accuracy', float('nan')):.3f}, "
             f"macro F1 {test_metrics.get('macro_f1', float('nan')):.3f}"
         )
     log(f"- Checkpoint classes: {classes}")
@@ -249,18 +249,18 @@ def main() -> None:
     log("## Dataset coverage")
     log()
     log(f"- Zenodo test rows: **{len(df)}**")
-    log(f"- Mapped to one of the model's 8 classes: **{len(df)}** (100.0%)")
+    log(f"- Mapped to one of the model's {len(classes)} classes: **{len(df)}** (100.0%)")
     log("- Excluded from scoring: **0**")
     log()
     log("## Label mapping")
     log()
-    log("| Zenodo queue | Tickets | Mapped Kaggle class |")
+    log("| Zenodo queue | Tickets | Mapped model class |")
     log("|---|---:|---|")
     for row in queue_rows:
         log(f"| {row['queue']} | {row['tickets']} | {row['mapped']} |")
     log()
     log("This is a manual queue-to-class mapping, not an exact 1:1 taxonomy. The classifier")
-    log("predicts directly over its 8 Kaggle classes; predictions are the raw argmax, with no")
+    log(f"predicts directly over its {len(classes)} IT Ticket Triage classes; predictions are the raw argmax, with no")
     log("bucketing, probability renormalisation, or excluded tickets.")
     log()
     log("## Vocabulary shift")
@@ -300,7 +300,7 @@ def main() -> None:
     log("## Key findings")
     log()
     if test_metrics:
-        log(f"- In-domain Kaggle test macro F1: **{test_metrics.get('macro_f1', float('nan')):.3f}**")
+        log(f"- In-domain IT Ticket Triage test macro F1: **{test_metrics.get('macro_f1', float('nan')):.3f}**")
     log(
         f"- Transfer to real tickets: accuracy **{accuracy:.1%}**, macro F1 **{macro_f1:.3f}** "
         f"on all {len(df)} mapped tickets."
@@ -334,7 +334,7 @@ def main() -> None:
     log()
 
     args.report_path.parent.mkdir(parents=True, exist_ok=True)
-    args.report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    args.report_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
 
     args.predictions_path.parent.mkdir(parents=True, exist_ok=True)
     df[

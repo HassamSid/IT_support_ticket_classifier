@@ -147,6 +147,11 @@ def _bar_panel(
         )
 
 
+def _test_count(results: list[dict[str, Any]]) -> int:
+    counts = [int(result["n_test"]) for result in results if result.get("n_test") is not None]
+    return max(counts) if counts else 0
+
+
 def plot_metric_figures(results: list[dict[str, Any]], figures_dir: Path) -> None:
     figures_dir = Path(figures_dir)
     figures_dir.mkdir(parents=True, exist_ok=True)
@@ -171,7 +176,11 @@ def plot_metric_figures(results: list[dict[str, Any]], figures_dir: Path) -> Non
         ]
     ]
     fig.legend(handles=family_handles, loc="lower right", ncol=3, frameon=False, fontsize=9)
-    fig.suptitle("Model comparison on the Kaggle test split (7,176 tickets)", fontsize=14)
+    n_test = _test_count(results)
+    fig.suptitle(
+        f"Model comparison on the IT Ticket Triage test split ({n_test:,} tickets)",
+        fontsize=14,
+    )
     fig.tight_layout(rect=[0, 0, 1, 0.95])
     fig.savefig(figures_dir / "comparison_metrics.png", dpi=160, bbox_inches="tight")
     plt.close(fig)
@@ -205,7 +214,7 @@ def plot_per_class_f1(results: list[dict[str, Any]], figures_dir: Path) -> None:
                 fontsize=8,
                 color="white" if value > 0.6 else "black",
             )
-    ax.set_title("Per-class F1 by model (Kaggle test split)", fontsize=12)
+    ax.set_title("Per-class F1 by model (IT Ticket Triage test split)", fontsize=12)
     fig.colorbar(image, ax=ax, fraction=0.025, pad=0.02, label="F1")
     fig.tight_layout()
     fig.savefig(figures_dir / "comparison_per_class_f1.png", dpi=160, bbox_inches="tight")
@@ -283,13 +292,14 @@ def write_report(
     show_figures: bool = True,
 ) -> None:
     rows = [result_to_row(result) for result in results]
+    n_test = _test_count(results)
     lines: list[str] = []
     lines.append("# Proposed model comparison")
     lines.append("")
     lines.append(
-        "All models use the same stratified 70 / 15 / 15 split of the Kaggle "
-        "dataset (seed 42) and are scored once on the 7,176-ticket test split. "
-        "Each model has its own training script under `scripts/`."
+        "All models use the same IT Ticket Triage split (official template-disjoint "
+        f"train / validation / test split) and are scored once on the {n_test:,}-ticket "
+        "test split. Each model has its own training script under `scripts/`."
     )
     lines.append("")
     lines.append("## Test metrics")
@@ -373,7 +383,7 @@ def write_report(
 
     report_path = Path(report_path)
     report_path.parent.mkdir(parents=True, exist_ok=True)
-    report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    report_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
 
 
 def generate_comparison(

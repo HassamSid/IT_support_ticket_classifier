@@ -41,7 +41,10 @@ from sklearn.metrics import (
 from evaluate import load_model, predict_proba
 from train import (
     DEFAULT_CSV,
-    build_text,
+    DEFAULT_SPLIT_COL,
+    DEFAULT_TARGET,
+    DEFAULT_TEXT_COLS,
+    load_training_frame,
     main as train_main,
     resolve_device,
     split_data,
@@ -69,7 +72,7 @@ MODEL_SPECS: dict[str, dict[str, Any]] = {
         "display_name": "Full attention (2 blocks)",
         "family": "neural",
         "script": "train_full_attention.py",
-        "save_path": MODELS_DIR / "kaggle_topic_attention.pt",
+        "save_path": MODELS_DIR / "it_ticket_triage_attention.pt",
         "num_layers": 2,
         "pooling": "attention",
     },
@@ -163,23 +166,16 @@ def load_supervised_split(
     target: str,
     text_cols: list[str],
     seed: int,
+    split_col: str = DEFAULT_SPLIT_COL,
 ) -> tuple[pd.Series, pd.Series, np.ndarray, np.ndarray, list[str]]:
-    """Recreate the stratified 70 / 15 / 15 split used by train.py."""
-    if not Path(csv_path).exists():
-        raise SystemExit(f"Dataset not found: {csv_path}")
-    df = pd.read_csv(csv_path)
-    if target not in df.columns:
-        raise SystemExit(
-            f"Target column '{target}' not found. Available columns: {list(df.columns)}"
-        )
-    df = df.dropna(subset=[target]).reset_index(drop=True)
-    df[target] = df[target].astype(str)
-    texts = build_text(df, text_cols)
-    classes = sorted(df[target].unique())
+    """Recreate the split used by train.py (dataset split column when present)."""
+    df, texts, _labels, classes, split_values = load_training_frame(
+        csv_path, target, text_cols, split_col
+    )
     class_to_idx = {name: i for i, name in enumerate(classes)}
     labels = df[target].map(class_to_idx).to_numpy(dtype=np.int64)
     train_texts, _val_texts, test_texts, train_labels, _val_labels, test_labels = split_data(
-        texts, labels, 0.15, 0.15, seed
+        texts, labels, 0.15, 0.15, seed, splits=split_values
     )
     return train_texts, test_texts, train_labels, test_labels, classes
 
@@ -341,7 +337,19 @@ def parse_neural_args(key: str, argv: list[str] | None = None) -> argparse.Names
             f"{spec['pooling']} pooling) and save metrics + confusion figure."
         )
     )
-    parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="Kaggle dataset CSV")
+    parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="Dataset CSV")
+    parser.add_argument("--target", default=DEFAULT_TARGET, help="Name of the label column")
+    parser.add_argument(
+        "--text-cols",
+        nargs="+",
+        default=DEFAULT_TEXT_COLS,
+        help="Column(s) concatenated to form the model input text",
+    )
+    parser.add_argument(
+        "--split-col",
+        default=DEFAULT_SPLIT_COL,
+        help="Optional split column with train/validation/test values; falls back to stratified split when absent",
+    )
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--device", default="auto", help="'auto', 'cpu', 'cuda' or 'cuda:0'")
@@ -379,6 +387,12 @@ def run_neural_model(key: str, args: argparse.Namespace) -> dict[str, Any]:
         train_argv = [
             "--csv",
             str(args.csv),
+            "--target",
+            args.target,
+            "--text-cols",
+            *args.text_cols,
+            "--split-col",
+            args.split_col,
             "--save-path",
             str(save_path),
             "--num-layers",
@@ -401,12 +415,12 @@ def run_neural_model(key: str, args: argparse.Namespace) -> dict[str, Any]:
 
     device = resolve_device(args.device)
     model, config, checkpoint = load_model(save_path, device)
-    texts, target, text_cols = _load_checkpoint_frame(args.csv, config)
+    texts, target, split_values = _load_checkpoint_frame(args.csv, config)
     classes: list[str] = config["classes"]
     class_to_idx = {name: i for i, name in enumerate(classes)}
     labels = df_map_labels(target, class_to_idx)
     _train_texts, _val_texts, test_texts, _train_labels, _val_labels, test_labels = split_data(
-        texts, labels, 0.15, 0.15, args.seed
+        texts, labels, 0.15, 0.15, args.seed, splits=split_values
     )
     probabilities = predict_proba(
         model,
@@ -444,18 +458,13 @@ def run_neural_model(key: str, args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _load_checkpoint_frame(csv_path: Path, config: dict[str, Any]):
-    if not Path(csv_path).exists():
-        raise SystemExit(f"Dataset not found: {csv_path}")
-    df = pd.read_csv(csv_path)
-    target = config["target_col"]
-    if target not in df.columns:
-        raise SystemExit(
-            f"Target column '{target}' not found. Available columns: {list(df.columns)}"
-        )
-    df = df.dropna(subset=[target]).reset_index(drop=True)
-    df[target] = df[target].astype(str)
-    texts = build_text(df, config["text_cols"])
-    return texts, df[target], config["text_cols"]
+    df, texts, _labels, _classes, split_values = load_training_frame(
+        csv_path,
+        target=config["target_col"],
+        text_cols=config["text_cols"],
+        split_col=config.get("split_col", DEFAULT_SPLIT_COL),
+    )
+    return texts, df[config["target_col"]], split_values
 
 
 def df_map_labels(target: pd.Series, class_to_idx: dict[str, int]) -> np.ndarray:
@@ -476,9 +485,14 @@ def parse_baseline_args(key: str, argv: list[str] | None = None) -> argparse.Nam
     parser = argparse.ArgumentParser(
         description=f"Train {spec['display_name']} baseline and save metrics + confusion figure."
     )
-    parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="Kaggle dataset CSV")
-    parser.add_argument("--target", default="Topic_group", help="Label column")
-    parser.add_argument("--text-cols", nargs="+", default=["Document"], help="Text column(s)")
+    parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="Dataset CSV")
+    parser.add_argument("--target", default=DEFAULT_TARGET, help="Label column")
+    parser.add_argument("--text-cols", nargs="+", default=DEFAULT_TEXT_COLS, help="Text column(s)")
+    parser.add_argument(
+        "--split-col",
+        default=DEFAULT_SPLIT_COL,
+        help="Optional split column with train/validation/test values; falls back to stratified split when absent",
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--save-path", type=Path, default=spec["save_path"])
     parser.add_argument("--results-dir", type=Path, default=RESULTS_DIR)

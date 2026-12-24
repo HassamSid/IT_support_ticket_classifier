@@ -1,8 +1,9 @@
 """Extract attention-weight examples from the main checkpoint for the README.
 
-Selects a few deterministic Kaggle test tickets (two correct predictions and one
-confident error) and reports the tokens with the largest attention-pooling
-weights. These are the same weights the Gradio demo visualises.
+Selects a few deterministic test tickets from the IT Ticket Triage dataset (two
+correct predictions and one confident error) and reports the tokens with the
+largest attention-pooling weights. These are the same weights the Gradio demo
+visualises.
 
 Output:
     reports/attention_examples.md
@@ -17,16 +18,16 @@ import argparse
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 import torch
 
-from evaluate import load_model, predict_proba
+from evaluate import display_path, load_model, predict_proba
 from train import (
     DEFAULT_CSV,
     DEFAULT_SAVE_PATH,
+    DEFAULT_SPLIT_COL,
     PROJECT_ROOT,
-    build_text,
     encode,
+    load_training_frame,
     resolve_device,
     split_data,
     tokenize,
@@ -67,14 +68,25 @@ def main() -> None:
     max_len: int = config["max_len"]
     vocab: dict[str, int] = config["vocab"]
 
-    df = pd.read_csv(args.csv)
-    df = df.dropna(subset=["Topic_group"]).reset_index(drop=True)
-    df["Topic_group"] = df["Topic_group"].astype(str)
-    texts = build_text(df, ["Document"])
+    target_col = config["target_col"]
+    df, texts, _labels, _classes, split_values = load_training_frame(
+        args.csv,
+        target_col,
+        config["text_cols"],
+        config.get("split_col", DEFAULT_SPLIT_COL),
+    )
     class_to_idx = {name: i for i, name in enumerate(classes)}
-    labels = df["Topic_group"].map(class_to_idx).to_numpy(dtype=np.int64)
+    labels = df[target_col].map(class_to_idx)
+    if labels.isna().any():
+        unknown = sorted(df.loc[labels.isna(), target_col].unique().tolist())
+        raise SystemExit(f"Found labels not seen in checkpoint classes: {unknown}")
     _train_texts, _val_texts, test_texts, _train_labels, _val_labels, test_labels = split_data(
-        texts, labels, 0.15, 0.15, args.seed
+        texts, labels.to_numpy(dtype=np.int64), 0.15, 0.15, args.seed, splits=split_values
+    )
+    split_source = (
+        "official dataset split"
+        if split_values is not None
+        else f"stratified 70/15/15 split, seed {args.seed}"
     )
     raw_texts = test_texts.tolist()
     probs_all = predict_proba(model, raw_texts, vocab, max_len, device, args.batch_size)
@@ -86,24 +98,24 @@ def main() -> None:
     def highest_confidence(indices: list[int]) -> int | None:
         return max(indices, key=lambda i: conf_all[i]) if indices else None
 
-    hw_indices = [i for i in range(len(truth)) if truth[i] == "Hardware" and predicted[i] == "Hardware"]
-    st_indices = [i for i in range(len(truth)) if truth[i] == "Storage" and predicted[i] == "Storage"]
-    error_candidates = [
-        i for i, (t, p) in enumerate(zip(truth, predicted)) if t != p and t == "HR Support" and p == "Hardware"
-    ]
-    if not error_candidates:
-        error_candidates = [i for i, (t, p) in enumerate(zip(truth, predicted)) if t != p]
-    idx_hw = highest_confidence(hw_indices)
-    idx_st = highest_confidence(st_indices)
-    idx_err = highest_confidence(error_candidates)
-
     selections: list[tuple[str, int]] = []
-    if idx_hw is not None:
-        selections.append(("Correct: Hardware", idx_hw))
-    if idx_st is not None and idx_st != idx_hw:
-        selections.append(("Correct: Storage", idx_st))
+    display_classes = ["Hardware", "Printer"]
+    for label in display_classes:
+        candidates = [
+            i for i in range(len(truth)) if truth[i] == label and predicted[i] == label
+        ]
+        idx = highest_confidence(candidates)
+        if idx is not None:
+            title = f"Correct: {label}"
+            if all(selected_idx != idx for _, selected_idx in selections):
+                selections.append((title, idx))
+
+    error_candidates = [i for i in range(len(truth)) if truth[i] != predicted[i]]
+    idx_err = highest_confidence(error_candidates)
     if idx_err is not None:
-        selections.append(("Confident error (true HR Support, predicted Hardware)", idx_err))
+        selections.append(
+            (f"Confident error (true {truth[idx_err]}, predicted {predicted[idx_err]})", idx_err)
+        )
 
     lines: list[str] = []
     lines.append("# Attention-weight examples")
@@ -113,8 +125,8 @@ def main() -> None:
     lines.append("representation puts more emphasis on that token; it is a diagnostic view, not a causal")
     lines.append("explanation.")
     lines.append("")
-    lines.append(f"- Checkpoint: `{args.checkpoint}`")
-    lines.append(f"- Test split: {len(raw_texts):,} Kaggle tickets (seed {args.seed})")
+    lines.append(f"- Checkpoint: `{display_path(args.checkpoint)}`")
+    lines.append(f"- Test split: {len(raw_texts):,} IT Ticket Triage test tickets ({split_source})")
     lines.append("")
     for title, idx in selections:
         tokens, weights, probs = attention_for_text(model, config, raw_texts[idx], device)
@@ -131,7 +143,7 @@ def main() -> None:
         lines.append("")
 
     args.report_path.parent.mkdir(parents=True, exist_ok=True)
-    args.report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    args.report_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
     print(f"Wrote {len(selections)} examples to {args.report_path}")
 
 

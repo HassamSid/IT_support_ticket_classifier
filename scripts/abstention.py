@@ -2,9 +2,9 @@
 
 Two questions are answered:
 
-1. In-domain (Kaggle test split, 7,176 tickets): how well do softmax
-   confidences match accuracy (ECE, reliability diagram), and what happens to
-   accuracy and coverage when low-confidence predictions are rejected?
+1. In-domain (IT Ticket Triage test split): how well do softmax confidences
+   match accuracy (ECE, reliability diagram), and what happens to accuracy and
+   coverage when low-confidence predictions are rejected?
 2. Under distribution shift (Zenodo real tickets): does the same confidence
    threshold still mean the same thing? Raw 8-class confidence is compared
    with accuracy after mapping each Zenodo queue to a model class on all 657 tickets.
@@ -16,7 +16,7 @@ Outputs:
 
 Examples:
     python scripts/abstention.py
-    python scripts/abstention.py --checkpoint models/kaggle_topic_attention.pt
+    python scripts/abstention.py --checkpoint models/it_ticket_triage_attention.pt
 """
 
 from __future__ import annotations
@@ -33,26 +33,34 @@ import pandas as pd
 from sklearn.metrics import accuracy_score, f1_score
 
 from evaluate import (
-    ZENODO_TO_KAGGLE,
+    ZENODO_TO_MODEL,
     coverage_stats,
     display_path,
     load_model,
     predict_proba,
 )
-from train import DEFAULT_CSV, DEFAULT_SAVE_PATH, PROJECT_ROOT, build_text, resolve_device, split_data
+from train import (
+    DEFAULT_CSV,
+    DEFAULT_SAVE_PATH,
+    DEFAULT_SPLIT_COL,
+    PROJECT_ROOT,
+    load_training_frame,
+    resolve_device,
+    split_data,
+)
 
 DEFAULT_DATA_DIR = PROJECT_ROOT / "dataset"
 DEFAULT_REPORT_PATH = PROJECT_ROOT / "reports" / "abstention.md"
 DEFAULT_THRESHOLDS_CSV = PROJECT_ROOT / "reports" / "abstention_thresholds.csv"
 DEFAULT_FIGURE_PATH = PROJECT_ROOT / "reports" / "figures" / "abstention.png"
 
-KAGGLE_THRESHOLDS = [0.0, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99]
+IN_DOMAIN_THRESHOLDS = [0.0, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99]
 ZENODO_THRESHOLDS = [0.0, 0.5, 0.6, 0.7, 0.8, 0.9]
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="Kaggle dataset CSV")
+    parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="IT Ticket Triage dataset CSV")
     parser.add_argument("--checkpoint", type=Path, default=DEFAULT_SAVE_PATH)
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR, help="Folder with Zenodo X_test.csv / y_test.csv")
     parser.add_argument("--batch-size", type=int, default=128)
@@ -154,7 +162,11 @@ def threshold_table(
 
 
 def fmt_pct(value: float) -> str:
-    return "n/a" if np.isnan(value) else f"{value:.1%}"
+    return "n/a" if not np.isfinite(value) else f"{value:.1%}"
+
+
+def fmt_score(value: float, digits: int = 3) -> str:
+    return "n/a" if not np.isfinite(value) else f"{value:.{digits}f}"
 
 
 def main() -> None:
@@ -166,16 +178,28 @@ def main() -> None:
     classes: list[str] = config["classes"]
 
     # ------------------------------------------------------------------
-    # In-domain: Kaggle test split
+    # In-domain: IT Ticket Triage test split
     # ------------------------------------------------------------------
-    df = pd.read_csv(args.csv)
-    df = df.dropna(subset=["Topic_group"]).reset_index(drop=True)
-    df["Topic_group"] = df["Topic_group"].astype(str)
-    texts = build_text(df, ["Document"])
+    target_col = config["target_col"]
+    df, texts, _labels, _classes, split_values = load_training_frame(
+        args.csv,
+        target_col,
+        config["text_cols"],
+        config.get("split_col", DEFAULT_SPLIT_COL),
+    )
     class_to_idx = {name: i for i, name in enumerate(classes)}
-    labels_all = df["Topic_group"].map(class_to_idx).to_numpy(dtype=np.int64)
+    labels_all_series = df[target_col].map(class_to_idx)
+    if labels_all_series.isna().any():
+        unknown = sorted(df.loc[labels_all_series.isna(), target_col].unique().tolist())
+        raise SystemExit(f"Found labels not seen in checkpoint classes: {unknown}")
+    labels_all = labels_all_series.to_numpy(dtype=np.int64)
     _train_texts, _val_texts, test_texts, _train_labels, _val_labels, test_labels = split_data(
-        texts, labels_all, 0.15, 0.15, args.seed
+        texts, labels_all, 0.15, 0.15, args.seed, splits=split_values
+    )
+    split_source = (
+        "official dataset split"
+        if split_values is not None
+        else f"stratified 70/15/15 split, seed {args.seed}"
     )
 
     probs = predict_proba(model, test_texts.tolist(), vocab, max_len, device, args.batch_size)
@@ -185,8 +209,8 @@ def main() -> None:
     accuracy = float(correct.mean())
 
     ece, bins = calibration_bins(confidences, correct, args.bins)
-    kaggle_thresholds = threshold_table(
-        confidences, correct, test_labels, preds, KAGGLE_THRESHOLDS, len(classes)
+    in_domain_thresholds = threshold_table(
+        confidences, correct, test_labels, preds, IN_DOMAIN_THRESHOLDS, len(classes)
     )
 
     # ------------------------------------------------------------------
@@ -197,10 +221,10 @@ def main() -> None:
     zen = x_test.merge(y_test, on="id", how="inner")
     zen["text"] = zen["text"].fillna("").astype(str)
     zen["category_truth"] = zen["category_truth"].astype(str).str.strip()
-    zen["true_label"] = zen["category_truth"].map(ZENODO_TO_KAGGLE)
+    zen["true_label"] = zen["category_truth"].map(ZENODO_TO_MODEL)
     if zen["true_label"].isna().any():
         missing = sorted(zen.loc[zen["true_label"].isna(), "category_truth"].unique().tolist())
-        raise SystemExit(f"Zenodo queues missing from ZENODO_TO_KAGGLE: {missing}")
+        raise SystemExit(f"Zenodo queues missing from ZENODO_TO_MODEL: {missing}")
 
     zen_probs = predict_proba(model, zen["text"].tolist(), vocab, max_len, device, args.batch_size)
     zen_preds = zen_probs.argmax(axis=1)
@@ -220,8 +244,8 @@ def main() -> None:
     # Outputs: threshold CSV
     # ------------------------------------------------------------------
     table_rows: list[dict] = []
-    for row in kaggle_thresholds:
-        table_rows.append({"dataset": "kaggle_test", **row})
+    for row in in_domain_thresholds:
+        table_rows.append({"dataset": "it_ticket_triage_test", **row})
     for row in zen_thresholds:
         table_rows.append({"dataset": "zenodo_mapped", **row})
     thresholds_df = pd.DataFrame(table_rows)
@@ -252,24 +276,26 @@ def main() -> None:
     ax1.set_ylim(0, 1.02)
     ax1.set_xlabel("Predicted confidence (softmax)")
     ax1.set_ylabel("Accuracy")
-    ax1.set_title(f"Reliability diagram - Kaggle test (ECE = {ece:.3f})")
+    ax1.set_title(f"Reliability diagram - IT Ticket Triage test (ECE = {ece:.3f})")
     ax1.grid(alpha=0.3)
     ax1.legend(frameon=False, fontsize=8, loc="upper left")
 
-    curve = sorted(kaggle_thresholds, key=lambda row: row["coverage"])
+    curve = sorted(in_domain_thresholds, key=lambda row: row["coverage"])
     xs = [row["coverage"] for row in curve]
     ys = [row["selective_accuracy"] for row in curve]
+    finite_ys = [value for value in ys if np.isfinite(value)]
     ax2.plot(xs, ys, marker="o", color="#2563eb", label="Selective accuracy")
     ax2.axhline(accuracy, linestyle="--", color="#6b7280", label=f"All-ticket accuracy ({accuracy:.3f})")
     for row in curve:
-        if row["threshold"] in (0.5, 0.7, 0.9, 0.95):
+        if row["threshold"] in (0.5, 0.7, 0.9, 0.95) and np.isfinite(row["selective_accuracy"]):
             ax2.annotate(f"t={row['threshold']:.2f}", (row["coverage"], row["selective_accuracy"]),
                          fontsize=7, xytext=(4, 4), textcoords="offset points")
     ax2.set_xlim(0, 1.02)
-    ax2.set_ylim(min(ys) - 0.02, 1.0)
+    y_low = min(finite_ys) if finite_ys else 0.0
+    ax2.set_ylim(max(0.0, y_low - 0.02), 1.0)
     ax2.set_xlabel("Coverage (share of tickets accepted)")
     ax2.set_ylabel("Accuracy on accepted tickets")
-    ax2.set_title("Abstention curve - Kaggle test")
+    ax2.set_title("Abstention curve - IT Ticket Triage test")
     ax2.grid(alpha=0.3)
     ax2.legend(frameon=False, fontsize=8, loc="lower left")
 
@@ -284,15 +310,17 @@ def main() -> None:
     lines.append("# Calibration and abstention analysis")
     lines.append("")
     lines.append(f"- Checkpoint: `{display_path(args.checkpoint)}`")
-    lines.append(f"- In-domain test split: {len(test_labels):,} Kaggle tickets (seed {args.seed})")
+    lines.append(f"- In-domain test split: {len(test_labels):,} IT Ticket Triage tickets ({split_source})")
     lines.append(f"- External set: Zenodo test split, {len(zen)} of {len(zen)} tickets mapped directly to model classes")
     lines.append(f"- Device: `{device}`")
     lines.append("")
-    lines.append("## In-domain calibration (Kaggle test)")
+    lines.append("## In-domain calibration (IT Ticket Triage test)")
     lines.append("")
     lines.append(f"- Accuracy: **{accuracy:.3f}**")
     lines.append(f"- Mean top-1 confidence: **{float(confidences.mean()):.3f}**")
-    lines.append(f"- Overconfidence gap (mean confidence - accuracy): **{float(confidences.mean()) - accuracy:+.3f}**")
+    lines.append(
+        f"- Mean-confidence gap (mean confidence - accuracy): **{float(confidences.mean()) - accuracy:+.3f}**"
+    )
     lines.append(f"- Expected Calibration Error ({args.bins} equal-width bins): **{ece:.3f}**")
     lines.append("")
     lines.append("| Confidence bin | Count | Mean confidence | Accuracy | Gap (acc - conf) |")
@@ -306,15 +334,16 @@ def main() -> None:
                 f"{b['mean_confidence']:.3f} | {b['accuracy']:.3f} | {b['gap']:+.3f} |"
             )
     lines.append("")
-    lines.append("## Abstention thresholds (Kaggle test)")
+    lines.append("## Abstention thresholds (IT Ticket Triage test)")
     lines.append("")
     lines.append("| Threshold | Accepted | Coverage | Selective accuracy | Selective macro F1 | Mean confidence | Errors accepted | Share of errors rejected |")
     lines.append("|---:|---:|---:|---:|---:|---:|---:|---:|")
-    for row in kaggle_thresholds:
+    for row in in_domain_thresholds:
         lines.append(
-            f"| {row['threshold']:.2f} | {row['accepted']:,} | {row['coverage']:.2%} | {row['selective_accuracy']:.3f} | "
-            f"{row['selective_macro_f1']:.3f} | {row['mean_confidence']:.3f} | "
-            f"{row['accepted_errors']:,} | {fmt_pct(row['error_capture_rate'])} |"
+            f"| {row['threshold']:.2f} | {row['accepted']:,} | {row['coverage']:.2%} | "
+            f"{fmt_score(row['selective_accuracy'])} | {fmt_score(row['selective_macro_f1'])} | "
+            f"{fmt_score(row['mean_confidence'])} | {row['accepted_errors']:,} | "
+            f"{fmt_pct(row['error_capture_rate'])} |"
         )
     lines.append("")
     lines.append("![Reliability and abstention curves](figures/abstention.png)")
@@ -322,12 +351,15 @@ def main() -> None:
     lines.append("## Calibration under distribution shift (Zenodo real tickets)")
     lines.append("")
     lines.append(
-        f"- Raw 8-class accuracy on the {len(zen)} mapped tickets: **{mapped_accuracy:.3f}**"
+        f"- Raw {len(classes)}-class accuracy on the {len(zen)} mapped tickets: **{mapped_accuracy:.3f}**"
     )
     lines.append(f"- Mean top-1 confidence: **{zen_mean_conf:.3f}**")
-    lines.append(f"- Overconfidence gap: **{zen_overconfidence:+.3f}**")
+    lines.append(f"- Mean-confidence gap: **{zen_overconfidence:+.3f}**")
     lines.append(f"- Expected Calibration Error on raw predictions ({args.bins} bins): **{zen_ece:.3f}**")
-    lines.append("- Predictions are direct argmax over the 8 Kaggle classes; no bucketing or probability renormalisation is applied.")
+    lines.append(
+        f"- Predictions are direct argmax over the {len(classes)} IT Ticket Triage classes; "
+        "no bucketing or probability renormalisation is applied."
+    )
     lines.append(
         f"- Token coverage of the Zenodo test text by the training vocabulary: {vocab_stats['token_coverage']:.1%} "
         f"(OOV {1 - vocab_stats['token_coverage']:.1%})."
@@ -352,20 +384,23 @@ def main() -> None:
     lines.append("|---:|---:|---:|---:|---:|---:|---:|")
     for row in zen_thresholds:
         lines.append(
-            f"| {row['threshold']:.2f} | {row['accepted']:,} | {row['coverage']:.2%} | {row['selective_accuracy']:.3f} | "
-            f"{row['mean_confidence']:.3f} | {row['accepted_errors']:,} | {fmt_pct(row['error_capture_rate'])} |"
+            f"| {row['threshold']:.2f} | {row['accepted']:,} | {row['coverage']:.2%} | "
+            f"{fmt_score(row['selective_accuracy'])} | {fmt_score(row['mean_confidence'])} | "
+            f"{row['accepted_errors']:,} | {fmt_pct(row['error_capture_rate'])} |"
         )
     lines.append("")
 
-    t70 = next(row for row in kaggle_thresholds if row["threshold"] == 0.70)
-    t90 = next(row for row in kaggle_thresholds if row["threshold"] == 0.90)
+    t70 = next(row for row in in_domain_thresholds if row["threshold"] == 0.70)
+    t90 = next(row for row in in_domain_thresholds if row["threshold"] == 0.90)
     z70 = next(row for row in zen_thresholds if row["threshold"] == 0.70)
     z90 = next(row for row in zen_thresholds if row["threshold"] == 0.90)
     lines.append("## Key findings")
     lines.append("")
+    in_domain_gap = float(confidences.mean()) - accuracy
+    gap_phrase = "overconfidence" if in_domain_gap > 0 else "underconfidence"
     lines.append(
-        f"- On the Kaggle test split the model is reasonably well calibrated overall (ECE {ece:.3f}), "
-        f"with a small overconfidence gap of {float(confidences.mean()) - accuracy:+.3f}. "
+        f"- On the IT Ticket Triage test split the model is reasonably well calibrated overall (ECE {ece:.3f}), "
+        f"with a small {gap_phrase} gap of {in_domain_gap:+.3f}. "
         "The low-confidence bins are small, so the ECE is driven by the high-confidence bins "
         "where most predictions live."
     )
@@ -375,11 +410,11 @@ def main() -> None:
         f"a 0.90 threshold keeps {t90['coverage']:.1%} of tickets at {t90['selective_accuracy']:.1%} accuracy."
     )
     lines.append(
-        f"- On real Zenodo tickets the raw 8-class predictions are much more overconfident "
+        f"- On real Zenodo tickets the raw {len(classes)}-class predictions are much more overconfident "
         f"({zen_overconfidence:+.3f} gap, ECE {zen_ece:.3f}). At a 0.70 threshold, coverage is "
         f"{z70['coverage']:.1%} but accuracy on accepted tickets is only {z70['selective_accuracy']:.1%}; "
         f"at 0.90 it is {z90['coverage']:.1%} coverage and {z90['selective_accuracy']:.1%} accuracy. "
-        "A threshold tuned on Kaggle would therefore not be safe in production."
+        "A threshold tuned in-domain would therefore not be safe in production."
     )
     lines.append(
         "- Practical takeaway: use abstention on in-domain data, but recalibrate thresholds on labelled "
@@ -394,9 +429,9 @@ def main() -> None:
     lines.append("")
 
     args.report_path.parent.mkdir(parents=True, exist_ok=True)
-    args.report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    args.report_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
 
-    print(f"Kaggle ECE: {ece:.3f} | mean confidence {float(confidences.mean()):.3f} | accuracy {accuracy:.3f}")
+    print(f"In-domain ECE: {ece:.3f} | mean confidence {float(confidences.mean()):.3f} | accuracy {accuracy:.3f}")
     print(f"Zenodo ECE: {zen_ece:.3f} | mean confidence {zen_mean_conf:.3f} | accuracy {mapped_accuracy:.3f}")
     print(f"\nReport saved to: {args.report_path}")
     print(f"Thresholds CSV saved to: {args.thresholds_csv}")
