@@ -5,9 +5,10 @@ Two questions are answered:
 1. In-domain (IT Ticket Triage test split): how well do softmax confidences
    match accuracy (ECE, reliability diagram), and what happens to accuracy and
    coverage when low-confidence predictions are rejected?
-2. Under distribution shift (Zenodo real tickets): does the same confidence
-   threshold still mean the same thing? Raw 8-class confidence is compared
-   with accuracy after mapping each Zenodo queue to a model class on all 657 tickets.
+2. On an independent AI-generated synthetic test set (``dataset/synthetic.csv``):
+   does the same confidence threshold still mean the same thing? Raw 8-class
+   confidence is compared with accuracy on all 600 synthetic tickets. The
+   synthetic data was generated using AI; it is not real helpdesk traffic.
 
 Outputs:
     reports/abstention.md
@@ -33,7 +34,6 @@ import pandas as pd
 from sklearn.metrics import accuracy_score, f1_score
 
 from evaluate import (
-    ZENODO_TO_MODEL,
     coverage_stats,
     display_path,
     load_model,
@@ -49,20 +49,25 @@ from train import (
     split_data,
 )
 
-DEFAULT_DATA_DIR = PROJECT_ROOT / "dataset"
+DEFAULT_SYNTHETIC_CSV = PROJECT_ROOT / "dataset" / "synthetic.csv"
 DEFAULT_REPORT_PATH = PROJECT_ROOT / "reports" / "abstention.md"
 DEFAULT_THRESHOLDS_CSV = PROJECT_ROOT / "reports" / "abstention_thresholds.csv"
 DEFAULT_FIGURE_PATH = PROJECT_ROOT / "reports" / "figures" / "abstention.png"
 
 IN_DOMAIN_THRESHOLDS = [0.0, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99]
-ZENODO_THRESHOLDS = [0.0, 0.5, 0.6, 0.7, 0.8, 0.9]
+SYNTHETIC_THRESHOLDS = [0.0, 0.5, 0.6, 0.7, 0.8, 0.9]
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--csv", type=Path, default=DEFAULT_CSV, help="IT Ticket Triage dataset CSV")
     parser.add_argument("--checkpoint", type=Path, default=DEFAULT_SAVE_PATH)
-    parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR, help="Folder with Zenodo X_test.csv / y_test.csv")
+    parser.add_argument(
+        "--synthetic-csv",
+        type=Path,
+        default=DEFAULT_SYNTHETIC_CSV,
+        help="AI-generated synthetic test CSV (columns: description, category)",
+    )
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--device", default="auto")
     parser.add_argument("--seed", type=int, default=42)
@@ -214,31 +219,37 @@ def main() -> None:
     )
 
     # ------------------------------------------------------------------
-    # External: Zenodo real tickets, mapped directly to model classes
+    # Synthetic test set: AI-generated tickets with labels in model classes
     # ------------------------------------------------------------------
-    x_test = pd.read_csv(args.data_dir / "X_test.csv")
-    y_test = pd.read_csv(args.data_dir / "y_test.csv")
-    zen = x_test.merge(y_test, on="id", how="inner")
-    zen["text"] = zen["text"].fillna("").astype(str)
-    zen["category_truth"] = zen["category_truth"].astype(str).str.strip()
-    zen["true_label"] = zen["category_truth"].map(ZENODO_TO_MODEL)
-    if zen["true_label"].isna().any():
-        missing = sorted(zen.loc[zen["true_label"].isna(), "category_truth"].unique().tolist())
-        raise SystemExit(f"Zenodo queues missing from ZENODO_TO_MODEL: {missing}")
+    if not args.synthetic_csv.exists():
+        raise SystemExit(f"Synthetic test CSV not found: {args.synthetic_csv}")
+    syn = pd.read_csv(args.synthetic_csv)
+    missing_columns = [column for column in ("description", "category") if column not in syn.columns]
+    if missing_columns:
+        raise SystemExit(
+            f"Synthetic test CSV is missing required column(s) {missing_columns}. "
+            f"Available columns: {list(syn.columns)}"
+        )
+    syn = syn.dropna(subset=["description", "category"]).reset_index(drop=True)
+    syn["text"] = syn["description"].astype(str)
+    syn["true_label"] = syn["category"].astype(str).str.strip()
+    unknown = sorted(set(syn["true_label"]) - set(classes))
+    if unknown:
+        raise SystemExit(f"Labels in synthetic.csv not seen in checkpoint classes: {unknown}")
 
-    zen_probs = predict_proba(model, zen["text"].tolist(), vocab, max_len, device, args.batch_size)
-    zen_preds = zen_probs.argmax(axis=1)
-    zen_conf = zen_probs.max(axis=1)
-    mapped_labels = zen["true_label"].map(class_to_idx).to_numpy(dtype=np.int64)
-    mapped_correct = zen_preds == mapped_labels
-    mapped_accuracy = float(mapped_correct.mean())
-    zen_mean_conf = float(zen_conf.mean())
-    zen_overconfidence = zen_mean_conf - mapped_accuracy
-    zen_ece, zen_bins = calibration_bins(zen_conf, mapped_correct, args.bins)
-    zen_thresholds = threshold_table(
-        zen_conf, mapped_correct, mapped_labels, zen_preds, ZENODO_THRESHOLDS, len(classes)
+    syn_probs = predict_proba(model, syn["text"].tolist(), vocab, max_len, device, args.batch_size)
+    syn_preds = syn_probs.argmax(axis=1)
+    syn_conf = syn_probs.max(axis=1)
+    syn_labels = syn["true_label"].map(class_to_idx).to_numpy(dtype=np.int64)
+    syn_correct = syn_preds == syn_labels
+    syn_accuracy = float(syn_correct.mean())
+    syn_mean_conf = float(syn_conf.mean())
+    syn_overconfidence = syn_mean_conf - syn_accuracy
+    syn_ece, syn_bins = calibration_bins(syn_conf, syn_correct, args.bins)
+    syn_thresholds = threshold_table(
+        syn_conf, syn_correct, syn_labels, syn_preds, SYNTHETIC_THRESHOLDS, len(classes)
     )
-    vocab_stats = coverage_stats(zen["text"].tolist(), vocab)
+    vocab_stats = coverage_stats(syn["text"].tolist(), vocab)
 
     # ------------------------------------------------------------------
     # Outputs: threshold CSV
@@ -246,8 +257,8 @@ def main() -> None:
     table_rows: list[dict] = []
     for row in in_domain_thresholds:
         table_rows.append({"dataset": "it_ticket_triage_test", **row})
-    for row in zen_thresholds:
-        table_rows.append({"dataset": "zenodo_mapped", **row})
+    for row in syn_thresholds:
+        table_rows.append({"dataset": "synthetic_ai_generated", **row})
     thresholds_df = pd.DataFrame(table_rows)
     args.thresholds_csv.parent.mkdir(parents=True, exist_ok=True)
     thresholds_df.to_csv(args.thresholds_csv, index=False)
@@ -311,7 +322,14 @@ def main() -> None:
     lines.append("")
     lines.append(f"- Checkpoint: `{display_path(args.checkpoint)}`")
     lines.append(f"- In-domain test split: {len(test_labels):,} IT Ticket Triage tickets ({split_source})")
-    lines.append(f"- External set: Zenodo test split, {len(zen)} of {len(zen)} tickets mapped directly to model classes")
+    lines.append(
+        f"- Synthetic test set: `{display_path(args.synthetic_csv)}`, {len(syn)} AI-generated synthetic tickets "
+        "(75 per class across the 8 model classes)"
+    )
+    lines.append(
+        "- **Data disclosure:** `synthetic.csv` contains AI-generated synthetic tickets; the synthetic data "
+        "was generated using AI and was not used for training, validation, or model selection."
+    )
     lines.append(f"- Device: `{device}`")
     lines.append("")
     lines.append("## In-domain calibration (IT Ticket Triage test)")
@@ -348,28 +366,32 @@ def main() -> None:
     lines.append("")
     lines.append("![Reliability and abstention curves](figures/abstention.png)")
     lines.append("")
-    lines.append("## Calibration under distribution shift (Zenodo real tickets)")
+    lines.append("## Calibration on the AI-generated synthetic test set (`synthetic.csv`)")
     lines.append("")
     lines.append(
-        f"- Raw {len(classes)}-class accuracy on the {len(zen)} mapped tickets: **{mapped_accuracy:.3f}**"
+        "- **Data disclosure:** `dataset/synthetic.csv` contains AI-generated synthetic tickets; "
+        "the synthetic data was generated using AI and is not real helpdesk traffic."
     )
-    lines.append(f"- Mean top-1 confidence: **{zen_mean_conf:.3f}**")
-    lines.append(f"- Mean-confidence gap: **{zen_overconfidence:+.3f}**")
-    lines.append(f"- Expected Calibration Error on raw predictions ({args.bins} bins): **{zen_ece:.3f}**")
+    lines.append(
+        f"- Raw {len(classes)}-class accuracy on the {len(syn)} synthetic tickets: **{syn_accuracy:.3f}**"
+    )
+    lines.append(f"- Mean top-1 confidence: **{syn_mean_conf:.3f}**")
+    lines.append(f"- Mean-confidence gap: **{syn_overconfidence:+.3f}**")
+    lines.append(f"- Expected Calibration Error on raw predictions ({args.bins} bins): **{syn_ece:.3f}**")
     lines.append(
         f"- Predictions are direct argmax over the {len(classes)} IT Ticket Triage classes; "
         "no bucketing or probability renormalisation is applied."
     )
     lines.append(
-        f"- Token coverage of the Zenodo test text by the training vocabulary: {vocab_stats['token_coverage']:.1%} "
+        f"- Token coverage of the synthetic test text by the training vocabulary: {vocab_stats['token_coverage']:.1%} "
         f"(OOV {1 - vocab_stats['token_coverage']:.1%})."
     )
     lines.append("")
-    lines.append("### Zenodo reliability bins")
+    lines.append("### Synthetic reliability bins")
     lines.append("")
     lines.append("| Confidence bin | Count | Mean confidence | Accuracy | Gap (acc - conf) |")
     lines.append("|---|---:|---:|---:|---:|")
-    for b in zen_bins:
+    for b in syn_bins:
         if b["count"] == 0:
             lines.append(f"| [{b['lower']:.2f}, {b['upper']:.2f}) | 0 | n/a | n/a | n/a |")
         else:
@@ -378,11 +400,11 @@ def main() -> None:
                 f"{b['mean_confidence']:.3f} | {b['accuracy']:.3f} | {b['gap']:+.3f} |"
             )
     lines.append("")
-    lines.append("### Zenodo abstention thresholds")
+    lines.append("### Synthetic abstention thresholds")
     lines.append("")
     lines.append("| Threshold | Accepted | Coverage | Accuracy on accepted | Mean confidence | Errors accepted | Share of errors rejected |")
     lines.append("|---:|---:|---:|---:|---:|---:|---:|")
-    for row in zen_thresholds:
+    for row in syn_thresholds:
         lines.append(
             f"| {row['threshold']:.2f} | {row['accepted']:,} | {row['coverage']:.2%} | "
             f"{fmt_score(row['selective_accuracy'])} | {fmt_score(row['mean_confidence'])} | "
@@ -392,8 +414,8 @@ def main() -> None:
 
     t70 = next(row for row in in_domain_thresholds if row["threshold"] == 0.70)
     t90 = next(row for row in in_domain_thresholds if row["threshold"] == 0.90)
-    z70 = next(row for row in zen_thresholds if row["threshold"] == 0.70)
-    z90 = next(row for row in zen_thresholds if row["threshold"] == 0.90)
+    s70 = next(row for row in syn_thresholds if row["threshold"] == 0.70)
+    s90 = next(row for row in syn_thresholds if row["threshold"] == 0.90)
     lines.append("## Key findings")
     lines.append("")
     in_domain_gap = float(confidences.mean()) - accuracy
@@ -410,15 +432,15 @@ def main() -> None:
         f"a 0.90 threshold keeps {t90['coverage']:.1%} of tickets at {t90['selective_accuracy']:.1%} accuracy."
     )
     lines.append(
-        f"- On real Zenodo tickets the raw {len(classes)}-class predictions are much more overconfident "
-        f"({zen_overconfidence:+.3f} gap, ECE {zen_ece:.3f}). At a 0.70 threshold, coverage is "
-        f"{z70['coverage']:.1%} but accuracy on accepted tickets is only {z70['selective_accuracy']:.1%}; "
-        f"at 0.90 it is {z90['coverage']:.1%} coverage and {z90['selective_accuracy']:.1%} accuracy. "
-        "A threshold tuned in-domain would therefore not be safe in production."
+        f"- On the AI-generated synthetic test set the raw {len(classes)}-class predictions are much more overconfident "
+        f"({syn_overconfidence:+.3f} gap, ECE {syn_ece:.3f}). At a 0.70 threshold, coverage is "
+        f"{s70['coverage']:.1%} with {fmt_pct(s70['selective_accuracy'])} accuracy on accepted tickets; "
+        f"at 0.90 it is {s90['coverage']:.1%} coverage and {fmt_pct(s90['selective_accuracy'])} accuracy. "
+        "A threshold tuned in-domain would therefore not be safe on this shifted test set."
     )
     lines.append(
         "- Practical takeaway: use abstention on in-domain data, but recalibrate thresholds on labelled "
-        "target-domain tickets (or use temperature scaling / a held-out real validation set) before routing."
+        "target-domain tickets (or use temperature scaling / a held-out validation set from the target domain) before routing."
     )
     lines.append("")
     lines.append("## Reproduction")
@@ -432,7 +454,7 @@ def main() -> None:
     args.report_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
 
     print(f"In-domain ECE: {ece:.3f} | mean confidence {float(confidences.mean()):.3f} | accuracy {accuracy:.3f}")
-    print(f"Zenodo ECE: {zen_ece:.3f} | mean confidence {zen_mean_conf:.3f} | accuracy {mapped_accuracy:.3f}")
+    print(f"Synthetic ECE: {syn_ece:.3f} | mean confidence {syn_mean_conf:.3f} | accuracy {syn_accuracy:.3f}")
     print(f"\nReport saved to: {args.report_path}")
     print(f"Thresholds CSV saved to: {args.thresholds_csv}")
     print(f"Figure saved to: {args.figure_path}")

@@ -2,7 +2,8 @@
 
 - Checkpoint: `models/it_ticket_triage_attention.pt`
 - In-domain test split: 404 IT Ticket Triage tickets (official dataset split)
-- External set: Zenodo test split, 657 of 657 tickets mapped directly to model classes
+- Synthetic test set: `dataset/synthetic.csv`, 600 AI-generated synthetic tickets (75 per class across the 8 model classes)
+- **Data disclosure:** `synthetic.csv` contains AI-generated synthetic tickets; the synthetic data was generated using AI and was not used for training, validation, or model selection.
 - Device: `cuda`
 
 ## In-domain calibration (IT Ticket Triage test)
@@ -47,52 +48,53 @@
 
 ![Reliability and abstention curves](figures/abstention.png)
 
-## Calibration under distribution shift (Zenodo real tickets)
+## Calibration on the AI-generated synthetic test set (`synthetic.csv`)
 
-- Raw 8-class accuracy on the 657 mapped tickets: **0.172**
-- Mean top-1 confidence: **0.753**
-- Mean-confidence gap: **+0.581**
-- Expected Calibration Error on raw predictions (15 bins): **0.581**
+- **Data disclosure:** `dataset/synthetic.csv` contains AI-generated synthetic tickets; the synthetic data was generated using AI and is not real helpdesk traffic.
+- Raw 8-class accuracy on the 600 synthetic tickets: **0.512**
+- Mean top-1 confidence: **0.760**
+- Mean-confidence gap: **+0.248**
+- Expected Calibration Error on raw predictions (15 bins): **0.248**
 - Predictions are direct argmax over the 8 IT Ticket Triage classes; no bucketing or probability renormalisation is applied.
-- Token coverage of the Zenodo test text by the training vocabulary: 54.1% (OOV 45.9%).
+- Token coverage of the synthetic test text by the training vocabulary: 81.9% (OOV 18.1%).
 
-### Zenodo reliability bins
+### Synthetic reliability bins
 
 | Confidence bin | Count | Mean confidence | Accuracy | Gap (acc - conf) |
 |---|---:|---:|---:|---:|
 | [0.00, 0.07) | 0 | n/a | n/a | n/a |
 | [0.07, 0.13) | 0 | n/a | n/a | n/a |
 | [0.13, 0.20) | 0 | n/a | n/a | n/a |
-| [0.20, 0.27) | 0 | n/a | n/a | n/a |
-| [0.27, 0.33) | 3 | 0.309 | 0.000 | -0.309 |
-| [0.33, 0.40) | 11 | 0.375 | 0.273 | -0.103 |
-| [0.40, 0.47) | 19 | 0.434 | 0.368 | -0.066 |
-| [0.47, 0.53) | 26 | 0.492 | 0.269 | -0.223 |
-| [0.53, 0.60) | 90 | 0.553 | 0.056 | -0.497 |
-| [0.60, 0.67) | 74 | 0.642 | 0.095 | -0.547 |
-| [0.67, 0.73) | 53 | 0.697 | 0.132 | -0.565 |
-| [0.73, 0.80) | 66 | 0.771 | 0.152 | -0.620 |
-| [0.80, 0.87) | 78 | 0.830 | 0.115 | -0.714 |
-| [0.87, 0.93) | 137 | 0.899 | 0.197 | -0.702 |
-| [0.93, 1.00) | 100 | 0.957 | 0.310 | -0.647 |
+| [0.20, 0.27) | 4 | 0.250 | 0.250 | -0.000 |
+| [0.27, 0.33) | 12 | 0.305 | 0.250 | -0.055 |
+| [0.33, 0.40) | 23 | 0.374 | 0.217 | -0.156 |
+| [0.40, 0.47) | 30 | 0.438 | 0.267 | -0.171 |
+| [0.47, 0.53) | 43 | 0.502 | 0.372 | -0.130 |
+| [0.53, 0.60) | 37 | 0.569 | 0.270 | -0.299 |
+| [0.60, 0.67) | 41 | 0.633 | 0.195 | -0.438 |
+| [0.67, 0.73) | 38 | 0.700 | 0.395 | -0.305 |
+| [0.73, 0.80) | 53 | 0.764 | 0.528 | -0.235 |
+| [0.80, 0.87) | 63 | 0.836 | 0.476 | -0.360 |
+| [0.87, 0.93) | 92 | 0.902 | 0.554 | -0.348 |
+| [0.93, 1.00) | 164 | 0.964 | 0.805 | -0.159 |
 
-### Zenodo abstention thresholds
+### Synthetic abstention thresholds
 
 | Threshold | Accepted | Coverage | Accuracy on accepted | Mean confidence | Errors accepted | Share of errors rejected |
 |---:|---:|---:|---:|---:|---:|---:|
-| 0.00 | 657 | 100.00% | 0.172 | 0.753 | 544 | 0.0% |
-| 0.50 | 606 | 92.24% | 0.163 | 0.780 | 507 | 6.8% |
-| 0.60 | 508 | 77.32% | 0.179 | 0.825 | 417 | 23.3% |
-| 0.70 | 406 | 61.80% | 0.200 | 0.868 | 325 | 40.3% |
-| 0.80 | 315 | 47.95% | 0.213 | 0.900 | 248 | 54.4% |
-| 0.90 | 169 | 25.72% | 0.308 | 0.940 | 117 | 78.5% |
+| 0.00 | 600 | 100.00% | 0.512 | 0.760 | 293 | 0.0% |
+| 0.50 | 514 | 85.67% | 0.549 | 0.819 | 232 | 20.8% |
+| 0.60 | 451 | 75.17% | 0.585 | 0.858 | 187 | 36.2% |
+| 0.70 | 392 | 65.33% | 0.635 | 0.889 | 143 | 51.2% |
+| 0.80 | 319 | 53.17% | 0.668 | 0.921 | 106 | 63.8% |
+| 0.90 | 215 | 35.83% | 0.767 | 0.953 | 50 | 82.9% |
 
 ## Key findings
 
 - On the IT Ticket Triage test split the model is reasonably well calibrated overall (ECE 0.048), with a small underconfidence gap of -0.043. The low-confidence bins are small, so the ECE is driven by the high-confidence bins where most predictions live.
 - Rejecting predictions below 0.70 keeps 93.8% of tickets at 98.9% accuracy and rejects 69.2% of all errors; a 0.90 threshold keeps 81.9% of tickets at 100.0% accuracy.
-- On real Zenodo tickets the raw 8-class predictions are much more overconfident (+0.581 gap, ECE 0.581). At a 0.70 threshold, coverage is 61.8% but accuracy on accepted tickets is only 20.0%; at 0.90 it is 25.7% coverage and 30.8% accuracy. A threshold tuned in-domain would therefore not be safe in production.
-- Practical takeaway: use abstention on in-domain data, but recalibrate thresholds on labelled target-domain tickets (or use temperature scaling / a held-out real validation set) before routing.
+- On the AI-generated synthetic test set the raw 8-class predictions are much more overconfident (+0.248 gap, ECE 0.248). At a 0.70 threshold, coverage is 65.3% with 63.5% accuracy on accepted tickets; at 0.90 it is 35.8% coverage and 76.7% accuracy. A threshold tuned in-domain would therefore not be safe on this shifted test set.
+- Practical takeaway: use abstention on in-domain data, but recalibrate thresholds on labelled target-domain tickets (or use temperature scaling / a held-out validation set from the target domain) before routing.
 
 ## Reproduction
 

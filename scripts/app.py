@@ -15,8 +15,10 @@ Run:
     python scripts/app.py --model full --checkpoint models/it_ticket_triage_attention.pt --device cpu
 
 Research demo only: the models were trained on the IT Ticket Triage dataset
-(eight categories). On real tickets from a different helpdesk the accuracy may
-be much lower; see reports/zenodo_transfer.md and reports/abstention.md.
+(eight categories) and evaluated on an independent AI-generated synthetic test
+set (dataset/synthetic.csv). On real tickets from a different helpdesk the
+accuracy may be much lower; see reports/synthetic_evaluation.md and
+reports/abstention.md.
 """
 
 from __future__ import annotations
@@ -322,9 +324,10 @@ def build_demo() -> gr.Blocks:
             "and the tokens the attention pooling layer focused on. Pick any of the six trained "
             "models from the dropdown; the TF-IDF baselines show probabilities only. Predictions "
             "below the confidence threshold are flagged for human triage instead of auto-routing.\n\n"
-            "*Research demo: the models are trained on the IT Ticket Triage dataset (8 categories). "
+            "*Research demo: the models are trained on the IT Ticket Triage dataset (8 categories) "
+            "and evaluated on an independent AI-generated synthetic test set (`dataset/synthetic.csv`). "
             "On real tickets from another helpdesk, accuracy can drop and confidence can be "
-            "overconfident; see `reports/zenodo_transfer.md` and `reports/abstention.md`.*"
+            "overconfident; see `reports/synthetic_evaluation.md` and `reports/abstention.md`.*"
         )
         with gr.Row():
             with gr.Column(scale=3):

@@ -1,12 +1,12 @@
 # IT Ticket Routing with an Attention Classifier
 
-A PyTorch ticket classifier for IT support tickets, evaluated in-domain, on real external tickets, under input noise, and with calibration / abstention checks.
+A PyTorch ticket classifier for IT support tickets, evaluated in-domain, on an AI-generated synthetic test set, under input noise, and with calibration / abstention checks.
 
 **How many classes?** The main model predicts **8 classes** from the IT Ticket Triage dataset:
 
 `Access/Accounts`, `Email`, `Hardware`, `Network`, `Other`, `Printer`, `Security`, `Software`.
 
-For external Zenodo evaluation, each of the 7 Zenodo queues is mapped directly to one of the model's 8 classes. All 657 external tickets are scored with the model's raw argmax; no tickets are excluded.
+For synthetic testing we use `dataset/synthetic.csv`, an independent 600-ticket test set (75 per class) of **AI-generated synthetic tickets**. The synthetic data was generated using AI. Its labels use the same 8 classes, so all 600 tickets are scored with each model's raw argmax; no tickets are excluded.
 
 ## Results at a glance
 
@@ -14,31 +14,31 @@ For external Zenodo evaluation, each of the 7 Zenodo queues is mapped directly t
 |---|---|---|
 | In-domain accuracy | IT Ticket Triage test, 404 tickets, 8 classes | **0.968** |
 | In-domain macro F1 | IT Ticket Triage test | **0.968** |
-| Best baseline | TF-IDF + LinearSVC | 0.973 accuracy / 0.975 macro F1 |
-| External transfer accuracy | Zenodo, all 657 tickets mapped to model classes | **0.172** |
-| External transfer macro F1 | Zenodo, 5 mapped target classes | **0.192** |
-| Vocabulary coverage on Zenodo | 22,009 tokens | 54.1% (45.9% OOV) |
+| Best baseline (in-domain) | TF-IDF + LinearSVC | 0.973 accuracy / 0.975 macro F1 |
+| Synthetic test accuracy, full model | AI-generated `synthetic.csv`, 600 tickets, 8 classes | **0.512** |
+| Synthetic test macro F1, full model | AI-generated `synthetic.csv` | **0.510** |
+| Best model on synthetic test | TF-IDF + LinearSVC | 0.610 accuracy / 0.611 macro F1 |
+| Vocabulary coverage on synthetic test | 31,578 tokens | 81.9% (18.1% OOV) |
 | Worst robustness case | 40% word dropout | accuracy drops 0.146 (0.968 -> 0.822) |
 | Calibration, in-domain | ECE (15 bins) | 0.048 |
-| Calibration, external | ECE (15 bins) | 0.581 |
+| Calibration, synthetic test | ECE (15 bins) | 0.248 |
 | Abstention at threshold 0.70, in-domain | coverage 93.8% | accuracy on accepted 98.9% |
-| Abstention at threshold 0.70, external | coverage 61.8% | accuracy on accepted 20.0% |
+| Abstention at threshold 0.70, synthetic test | coverage 65.3% | accuracy on accepted 63.5% |
 
-Main takeaway: natural-language training text gives strong in-domain performance, but the training set is small, synthetic, and templated. Transfer to real Zenodo tickets is very weak because the vocabulary and taxonomy shift sharply (45.9% of tokens are unseen), and confidence is badly overconfident under that shift. The neural attention model is also not clearly more accurate than a simple TF-IDF baseline; its main advantage is inspectability.
+Main takeaway: natural-language training text gives strong in-domain performance, but the training set is small, synthetic, and templated. On the independent AI-generated synthetic test set (`synthetic.csv`) accuracy drops to 0.512 (macro F1 0.510) for the full attention model because the wording shifts (18.1% of tokens are unseen, 38.6% of content words), and confidence is overconfident there (ECE 0.248). The neural attention model is also not clearly more accurate than a simple TF-IDF baseline; its main advantage is inspectability.
 
 ## Datasets
 
 | Dataset | Source | Size | Use |
 |---|---|---|---|
 | IT Ticket Triage | [Hugging Face](https://huggingface.co/datasets/shreyabatra6/it-ticket-triage) (Apache-2.0) | 3,996 tickets, 8 classes, 205 templates | Train / validation / test |
-| Classification of IT Support Tickets | [Zenodo](https://zenodo.org/records/7648117) ([DOI](https://doi.org/10.5281/zenodo.7648117)) | 2,229 tickets total; 657-ticket test split, 7 queues | External test only, never trained on |
+| AI-generated synthetic test set | Generated using AI (`dataset/synthetic.csv`) | 600 tickets, 8 classes (75 per class) | Held-out test only, never trained on |
 
 - **Training data:** `dataset/it_ticket_triage.csv`, generated with `python scripts/prepare_dataset.py`. It has columns `id,subject,body,category,priority,source,template_id,split`.
 - **Input and target:** the model reads `subject` + `body` and predicts `category`.
 - **Official splits:** the dataset's own template-disjoint splits are preserved: 3,218 train / 374 validation / 404 test. Template IDs do not overlap across any pair of splits (165 train, 20 validation, 20 test).
-- **Text caveat:** the tickets are synthetic but grammatically natural English. Because all rows come from 205 templates, the dataset is cleaner and more repetitive than real helpdesk traffic.
-- **External data:** place Zenodo `X_test.csv` and `y_test.csv` in `dataset/`. The `dataset/` folder is gitignored.
-- **Zenodo mapping:** `Active Directory` -> `Access/Accounts`; `Fileservice` -> `Access/Accounts`; `Computer-Services` and `EOL` -> `Hardware`; `O365` -> `Email`; `Software` -> `Software`; `Support general` -> `Other`. All 657 tickets are scored.
+- **Text caveat:** the training tickets are synthetic but grammatically natural English. Because all rows come from 205 templates, the dataset is cleaner and more repetitive than real helpdesk traffic.
+- **Synthetic test data (`synthetic.csv`):** `dataset/synthetic.csv` has columns `description,category` and **the synthetic data was generated using AI**. It was not used for training, validation, or model selection. All 600 tickets are balanced across the same 8 classes and scored directly on the model taxonomy, with no label mapping and no excluded tickets.
 
 ## Model
 
@@ -127,25 +127,41 @@ All predictions run locally; no model calls an external API. File sizes are the 
 - **TF-IDF vs attention:** the TF-IDF artifacts (0.83 MB) are much smaller than the full attention checkpoint (1.95 MB) because the vocabulary is small (7,930 features). LinearSVC matches or slightly exceeds full attention (0.975 vs 0.968 macro F1) using scikit-learn on CPU without PyTorch or a GPU. LogisticRegression uses the same feature count but scores 0.884.
 - **Overall trade-off:** the full attention model is the main checkpoint for its token-level weights and inspectability, not for a clear accuracy advantage over the cheaper baselines.
 
-### 4. External transfer: IT Ticket Triage -> Zenodo
+### 4. Synthetic test: IT Ticket Triage models on AI-generated tickets
 
-Trained only on IT Ticket Triage, scored on all 657 Zenodo tickets mapped to model classes:
+`dataset/synthetic.csv` is an independent test set of **600 AI-generated synthetic tickets** (generated using AI; 75 per class across the same 8 classes). It was never used for training, validation, or model selection. Every model scores all 600 tickets with its raw argmax; no tickets are excluded.
 
-| Mapped class | Precision | Recall | F1 | Support |
+| Model | Synthetic accuracy | Synthetic macro F1 | Mean confidence | In-domain macro F1 |
 |---|---:|---:|---:|---:|
-| Access/Accounts | 0.462 | 0.230 | 0.307 | 187 |
-| Email | 0.277 | 0.587 | **0.376** | 92 |
-| Hardware | 0.043 | 0.051 | 0.047 | 99 |
-| Other | 0.333 | 0.005 | 0.009 | 221 |
-| Software | 0.312 | 0.172 | 0.222 | 58 |
-| **Overall** | **0.286** | **0.209** | **0.192** | **657** |
+| Full attention (2 blocks) | 0.512 | 0.510 | 0.760 | 0.968 |
+| No attention blocks | 0.458 | 0.447 | 0.639 | 0.836 |
+| One attention block | 0.533 | 0.530 | 0.772 | 0.903 |
+| Mean pooling (2 blocks) | 0.440 | 0.444 | 0.758 | 0.880 |
+| TF-IDF + LogisticRegression | 0.520 | 0.510 | 0.284 | 0.884 |
+| TF-IDF + LinearSVC | 0.610 | 0.611 | 0.204 | 0.975 |
 
-- Accuracy **0.172**, macro F1 **0.192**, weighted F1 **0.170**; no tickets excluded.
-- **Email transfers best** (F1 0.376; O365 queue accuracy 58.7%). `Fileservice` has 18.8% accuracy and `Active Directory` 34.7%, both mapped to `Access/Accounts`.
-- **Hardware and Other fail** (F1 0.047 and 0.009): EOL has 0.0% accuracy, Computer-Services 12.2%, and Support general 0.5%. Most mapped tickets are predicted as `Security`, `Email`, or `Access/Accounts` instead.
-- **Vocabulary gap:** 45.9% of Zenodo tokens are unseen; content-word OOV is 49.2%; 76.1% of tickets have >30% OOV (median 40.0%).
-- **Outside mapping:** 33.3% of predictions fall in model classes not used by the mapping (`Network`, `Printer`, `Security`).
-- **Mapping caveat:** the queue-to-class mapping is manual and not an exact 1:1 taxonomy. This is a distribution-shift estimate, not a production accuracy claim.
+Mean confidence for `tfidf_linearsvc` is a softmax over decision-function margins, not a calibrated probability; for `tfidf_logreg` it is `predict_proba`.
+
+Full attention model per class on the synthetic test set:
+
+| Class | Precision | Recall | F1 | Support |
+|---|---:|---:|---:|---:|
+| Access/Accounts | 0.547 | 0.693 | **0.612** | 75 |
+| Email | 0.725 | 0.387 | 0.504 | 75 |
+| Hardware | 0.391 | 0.813 | 0.528 | 75 |
+| Network | 0.967 | 0.387 | 0.552 | 75 |
+| Other | 0.415 | 0.360 | **0.386** | 75 |
+| Printer | 0.636 | 0.467 | 0.538 | 75 |
+| Security | 0.416 | 0.560 | 0.477 | 75 |
+| Software | 0.552 | 0.427 | 0.481 | 75 |
+| **Overall** | **0.581** | **0.512** | **0.510** | **600** |
+
+- Accuracy **0.512**, macro F1 **0.510**, weighted F1 **0.510**; no tickets excluded.
+- **TF-IDF + LinearSVC is the best model on the synthetic set** (accuracy 0.610, macro F1 0.611); the full attention model is the strongest neural variant (0.510 macro F1).
+- Full attention strongest class: `Access/Accounts` (F1 0.612); weakest: `Other` (F1 0.386). `Hardware` has high recall (0.813) but low precision (0.391); `Network` has high precision (0.967) but low recall (0.387).
+- **Vocabulary gap:** 18.1% of tokens are unseen (token coverage 81.9%); content-word OOV is 38.6%; median per-ticket OOV is 17.7%, and 1.7% of tickets have >30% OOV.
+- **Data caveat:** `synthetic.csv` was generated using AI. Scores on it measure generalization to AI-generated wording under the same 8-class taxonomy, not accuracy on real helpdesk tickets.
+- Full report: `reports/synthetic_evaluation.md`; per-ticket predictions: `reports/synthetic_predictions.csv`.
 
 ### 5. Robustness to noise
 
@@ -168,8 +184,8 @@ Trained only on IT Ticket Triage, scored on all 657 Zenodo tickets mapped to mod
 ### 6. Calibration and abstention
 
 - **IT Ticket Triage test:** mean confidence 0.925 vs accuracy 0.968; ECE **0.048**. A 0.70 threshold keeps **93.8%** of tickets at **98.9%** accuracy; a 0.90 threshold keeps **81.9%** at **100.0%** accuracy.
-- **Zenodo:** raw mean confidence 0.753 vs accuracy 0.172; ECE **0.581**. At threshold 0.70, coverage is **61.8%** and accuracy on accepted tickets is **20.0%**; at 0.90 it is **25.7%** coverage and **30.8%** accuracy.
-- The model is severely overconfident on real tickets. A threshold tuned in-domain should not be trusted after a distribution shift.
+- **AI-generated synthetic test (`synthetic.csv`):** raw mean confidence 0.760 vs accuracy 0.512; ECE **0.248** (+0.248 overconfidence gap). At threshold 0.70, coverage is **65.3%** and accuracy on accepted tickets is **63.5%**; at 0.90 it is **35.8%** coverage and **76.7%** accuracy.
+- The model is overconfident on the AI-generated synthetic test set. A threshold tuned in-domain should not be trusted on shifted text.
 
 ![Calibration and abstention](reports/figures/abstention.png)
 
@@ -192,7 +208,7 @@ Pass `--model` to choose the initial dropdown model (default `full`), or `--chec
 
 ## How to run
 
-Requirements: Python >= 3.14, `uv`, and the data files under `dataset/` (gitignored).
+Requirements: Python >= 3.14, `uv`, and the data files under `dataset/`: `it_ticket_triage.csv` for training and `synthetic.csv` for testing.
 
 ```powershell
 uv sync
@@ -200,7 +216,7 @@ uv sync
 # Download and convert the IT Ticket Triage dataset
 .venv\Scripts\python.exe scripts\prepare_dataset.py
 
-# For the external Zenodo evaluation, place X_test.csv and y_test.csv in dataset/
+# Synthetic test data (AI-generated) is expected at dataset/synthetic.csv
 
 # Train the main model
 .venv\Scripts\python.exe scripts\train_full_attention.py
@@ -212,7 +228,7 @@ uv sync
 .venv\Scripts\python.exe scripts\train_tfidf_logreg.py
 .venv\Scripts\python.exe scripts\train_tfidf_linearsvc.py
 
-# External Zenodo evaluation
+# Synthetic test evaluation (AI-generated test set)
 .venv\Scripts\python.exe scripts\evaluate.py
 
 # Run/reuse all model scripts + comparison tables/figures
@@ -264,20 +280,31 @@ Ticket_model/
 
 ## Limitations
 
-- **Synthetic and templated:** the 3,996 training tickets come from 205 templates (all `source=template`). Splits are template-disjoint, but the language is cleaner and more repetitive than real customer traffic.
-- **Small test set:** 404 test tickets and a single seed. One ticket is about 0.25 percentage points of accuracy, so small differences between models are noise.
+- **Synthetic and templated training data:** the 3,996 training tickets come from 205 templates (all `source=template`). Splits are template-disjoint, but the language is cleaner and more repetitive than real customer traffic.
+- **AI-generated synthetic test data:** `dataset/synthetic.csv` was generated using AI and is balanced across the same 8 classes. It is not real helpdesk traffic; synthetic-test scores measure wording shift, not a production accuracy claim.
+- **Small test sets and single seed:** 404 in-domain test tickets and 600 synthetic test tickets, with a single training seed. One in-domain ticket is about 0.25 percentage points of accuracy, so small differences between models are noise.
 - **Not production-ready:** no real helpdesk labels, no time-based split, and no monitoring.
-- **Taxonomy and domain mismatch:** Zenodo's 7 queues are manually mapped to the model's 8 classes; external accuracy is 0.172 and macro F1 0.192, with 33.3% of predictions outside the mapped classes.
-- **Overconfident under shift:** external ECE is 0.581, so in-domain confidence thresholds do not transfer.
+- **Generalization gap:** the full attention model drops from 0.968 accuracy / 0.968 macro F1 in-domain to 0.512 accuracy / 0.510 macro F1 on the AI-generated synthetic test set; the best model there is TF-IDF + LinearSVC at 0.610 accuracy / 0.611 macro F1. 18.1% of tokens (38.6% of content words) are unseen by the model.
+- **Overconfident under shift:** synthetic-test ECE is 0.248 (mean confidence 0.760 vs accuracy 0.512), so in-domain confidence thresholds do not transfer.
 - **Keyword-like behavior:** shuffling tokens barely changes predictions, and TF-IDF + LinearSVC matches or slightly beats the attention model.
-- **Truncation:** max sequence length is 256 tokens; the longest ticket in this dataset is 96 tokens, so truncation is not a practical limitation here.
+- **Truncation:** max sequence length is 256 tokens; the longest training ticket is 96 tokens, so truncation is not a practical limitation here.
 
 ## Reports
 
 - `reports/model_comparison.md` - all proposed models, per-metric and confusion figures
 - `reports/ablation.md` - ablations and baselines
-- `reports/zenodo_transfer.md` - external transfer, mapping, OOV stats
+- `reports/synthetic_evaluation.md` - AI-generated synthetic test results, per-class metrics, OOV stats, disclosure
 - `reports/robustness.md` - noise stress test
 - `reports/abstention.md` - calibration and abstention
 - `reports/attention_examples.md` - attended tokens
 - `MODEL_CARD.md` - intended use, metrics, limitations
+
+## License
+
+This repository is free to use, copy, modify, and distribute for any purpose, including commercial use, provided that you cite this repository in any public use, publication, or derivative work.
+
+**Citation:**
+
+> Hassam. *IT Ticket Routing with an Attention Classifier*. GitHub repository, https://github.com/HassamSid/IT_support_ticket_classifier.
+
+If you reuse substantial portions of the code or trained models, please retain this notice and link back to the repository. The IT Ticket Triage dataset remains subject to its own Apache-2.0 license.
